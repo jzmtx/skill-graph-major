@@ -24,6 +24,12 @@ def get_or_create_canonical_skill(name: str) -> str:
             "slug": slug,
             "esco_uri": f"custom:{slug}-{uuid.uuid4().hex[:8]}"
         }).execute()
+        # Seed into knowledge fusion to verify against PyPI, NPM, GitHub
+        try:
+            from services.knowledge_fusion import upsert_knowledge_graph_node
+            upsert_knowledge_graph_node(name)
+        except Exception:
+            pass
         return res.data[0]["id"]
     except Exception as e:
         print(f"Failed to insert canonical skill {name}: {e}")

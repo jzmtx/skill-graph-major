@@ -1,92 +1,203 @@
-# SkillGraph AI
+# SkillGraph AI — Institutional Placement & Competency Platform
 
-SkillGraph AI is an intelligent, live-market-driven career mapping platform. It moves away from static, outdated roadmaps by actively scraping current job boards (LinkedIn, Indeed, Glassdoor) via JobSpy, extracting exactly what employers are asking for using high-speed NLP (Aho-Corasick), and orchestrating a LLaMa-3 70B AI to generate logical, sequential learning paths.
+SkillGraph AI is an enterprise-grade, market-driven placement and competency verification platform. It dynamically bridges academia and industry by analyzing live employment market demands, generating verified career roadmaps, and providing objective competency benchmarking for students, placement cells, corporate recruiters, and alumni.
 
-## End-to-End Journey (What We Built)
+---
 
-1. **Live Market Intelligence**: We built a Python backend that takes a user's desired Role (e.g. Full Stack Developer) and Ecosystem (e.g. MERN). It triggers JobSpy to scrape ~50 live job descriptions across the internet.
-2. **Advanced NLP Skill Extraction**: The raw text from these Job Descriptions is run through a custom Aho-Corasick NLP engine against our massive database of thousands of tech skills. It calculates precise demand percentages (e.g., React: 85%, Docker: 42%).
-3. **Ontology & Framework Mapping**: The system detects Parent-Child relationships. If it sees "Python" is in demand, it automatically pulls data for specific frameworks like Django and FastAPI so the user isn't left guessing.
-4. **LLaMa-3 Generation Engine**: We feed the hard data into a strictly prompted Groq LLaMa-3 70B model. The AI is forbidden from hallucinating skills. It sequentially orders the data into Foundations ➔ Frameworks ➔ Databases ➔ Cloud, providing a structured, interactive roadmap.
-5. **Interactive UI & RAG Chat**: The Next.js frontend renders this roadmap in a dynamic canvas. We also built an AI Assistant that can read your specific roadmap and answer questions about why certain technologies were chosen over others.
+## 📋 Table of Contents
+1. [Prerequisites](#1-prerequisites)
+2. [Quick Start for College Labs (1-Click Automation)](#2-quick-start-for-college-labs-1-click-automation)
+3. [Manual Installation & Setup](#3-manual-installation--setup)
+4. [Pre-Seeded Demo Accounts](#4-pre-seeded-demo-accounts)
+5. [System Architecture](#5-system-architecture)
+6. [Environment Configuration](#6-environment-configuration)
+7. [Docker Deployment (Optional)](#7-docker-deployment-optional)
+8. [Troubleshooting & FAQ](#8-troubleshooting--faq)
 
-## Setup Instructions
+---
 
-### 1. Clone the Repository
+## 1. Prerequisites
+
+Before installing the application on the lab workstation, ensure the following base runtimes are installed:
+
+| Software | Recommended Version | Purpose | Download Link |
+| :--- | :--- | :--- | :--- |
+| **Python** | **3.10 to 3.12** | Runs the FastAPI backend & AI engine | [python.org/downloads](https://www.python.org/downloads/) *(Ensure "Add Python to PATH" is checked)* |
+| **Node.js** | **v18, v20, or v22 (LTS)** | Runs the Next.js frontend | [nodejs.org](https://nodejs.org/) |
+| **Web Browser** | Latest Google Chrome or Edge | Client web portal | Pre-installed on Windows |
+
+---
+
+## 2. Quick Start for College Labs (1-Click Automation)
+
+To run the application on a lab PC without typing terminal commands, use the automated batch scripts located in the root directory:
+
+### Step 1: Install Dependencies (Run Once Only)
+Double-click **`install_dependencies.bat`**.  
+* Automatically creates the Python virtual environment (`venv`).
+* Installs all backend packages from `requirements.txt`.
+* Installs all frontend dependencies via `npm install`.
+* Once finished, the terminal displays `SUCCESS: All dependencies are installed and ready!`.
+
+### Step 2: Start the Application
+Double-click **`run_project.bat`**.  
+* Starts the **FastAPI Backend** on `http://localhost:8000`.
+* Starts the **Next.js Frontend** on `http://localhost:3000`.
+* Displays the demo login credentials in the launcher console.
+* Automatically opens `http://localhost:3000` in your default browser.
+
+### Step 3: Stop the Application
+Double-click **`stop_project.bat`**.  
+* Cleanly terminates the background processes on ports `8000` and `3000` to prevent "port already in use" errors.
+
+---
+
+## 3. Manual Installation & Setup
+
+If you prefer to run the backend and frontend services manually from the terminal:
+
+### Backend Setup (FastAPI)
 ```bash
-git clone <repository_url>
-cd skillgraph
-```
-
-### 2. Backend Setup (FastAPI / Python)
-```bash
+# 1. Navigate to backend directory
 cd backend
 
-# Create a virtual environment (optional but recommended)
+# 2. Create Python virtual environment
 python -m venv venv
-source venv/bin/activate  # On Windows use: venv\Scripts\activate  #   .\venv313\Scripts\activate
 
-# Install dependencies
+# 3. Activate virtual environment
+# Windows PowerShell:
+.\venv\Scripts\Activate.ps1
+# Windows Command Prompt (CMD):
+.\venv\Scripts\activate.bat
+# Linux / macOS:
+source venv/bin/activate
+
+# 4. Install backend dependencies
 pip install -r requirements.txt
+
+# 5. Start the FastAPI server
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+* The backend API documentation will be available at: `http://localhost:8000/docs`
+
+### Frontend Setup (Next.js)
+```bash
+# 1. Open a new terminal and navigate to frontend directory
+cd frontend
+
+# 2. Install Node dependencies
+npm install
+
+# 3. Start Next.js development server
+npm run dev
+```
+* The web portal will be accessible at: `http://localhost:3000`
+
+---
+
+## 4. Pre-Seeded Demo Accounts
+
+The database includes 18 pre-seeded institutional accounts across 4 roles.  
+**Password for all demo accounts:** `Acntname@123` *(case-sensitive, matching the account name)*.
+
+### Key Showcase Accounts:
+
+| Platform Role | Name | Email | Password | Primary Demonstration Highlights |
+| :--- | :--- | :--- | :--- | :--- |
+| **Student (Star Profile)** | Aarav Sharma | `Aarav@skillgraph.com` | `Aarav@123` | **GLI 791** (Top-tier), L2 badges in Docker, Python, React, PostgreSQL. Shortlisted at Google. |
+| **Student (AI / ML)** | Priya Rao | `Priya@skillgraph.com` | `Priya@123` | **GLI 668**, verified Python & ML focus. Applied to Amazon AWS. |
+| **Student (Novice)** | Nikhil Verma | `Nikhil@skillgraph.com` | `Nikhil@123` | **GLI 300**, demonstrates ATS rejection gatekeeping on senior postings. |
+| **TPO Official** | Prof. Amar Sharma | `Tpo.canara@skillgraph.com` | `Tpo.canara@123` | 59-student roster, branch breakdowns (CSE, ISE, AIML, ECE), 30-day activity heatmaps, placement stats. |
+| **Alumni Mentor** | Thejas Rao | `Alumni.thejas@skillgraph.com` | `Alumni.thejas@123` | SDE II @ Microsoft; active referral opportunities, open-source projects, and chat. |
+| **Corporate Recruiter** | Pooja Varma | `Recruiter.google@skillgraph.com` | `Recruiter.google@123` | Google India Recruiter; posted Cloud Systems Engineer job with skill threshold scoring. |
+
+> **Interactive 1-Click Login:** On the login page (`http://localhost:3000/login`), you can click any of the **Quick Fill Pills** or the **"View All 18 Accounts"** directory to auto-fill the form instantly without typing.
+
+---
+
+## 5. System Architecture
+
+```text
+ ┌────────────────────────────────────────────────────────────────────────┐
+ │                      Local Station Stack                               │
+ │                                                                        │
+ │  [Next.js Frontend]  ◄────►  [FastAPI Backend]  ◄────► [Cloud Supabase] │
+ │   Port: 3000                  Port: 8000               PostgreSQL &    │
+ │   (React 19 / Tailwind)       (Python 3.10+)           Auth Cluster    │
+ │                                     ▲                                  │
+ │                                     ▼                                  │
+ │                              [Groq LLaMA-3]                            │
+ │                              70B Versatile AI                          │
+ └────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Required `.env` file in `/backend`:**
-Create a `.env` file in the `backend` folder with the following keys:
-```env
-# Supabase (Database & Auth)
-SUPABASE_URL=your_supabase_url
-SUPABASE_KEY=your_supabase_service_role_key
-DATABASE_URL=your_postgres_connection_string
+* **Frontend (`/frontend`):** Next.js 16 (App Router), React 19, Tailwind CSS, Monaco Editor, Lucide icons, Framer Motion.
+* **Backend (`/backend`):** FastAPI asynchronous web framework, Pydantic schemas, Aho-Corasick NLP engine, JobSpy scraper.
+* **Database:** Supabase Cloud PostgreSQL with Row-Level Security (RLS) policies.
+* **AI Model:** Groq Cloud LLaMA-3.3-70B model for real-time curriculum and adaptive assessment generation.
+* **Detailed Feature Specs:** Refer to [`FEATURES_DOCUMENTATION.md`](FEATURES_DOCUMENTATION.md) for full algorithmic formulations.
 
-# Groq (AI Model for Roadmaps & Chat)
+---
+
+## 6. Environment Configuration
+
+The repository includes pre-configured environment templates. Ensure the following files exist with valid credentials:
+
+### Backend: `backend/.env`
+```env
+# Supabase Configuration
+SUPABASE_URL=https://nueopmjkktlyudnmecmz.supabase.co
+SUPABASE_KEY=your_supabase_anon_or_service_key
+DATABASE_URL=your_postgresql_connection_string
+
+# Groq LLM API
 GROQ_API_KEY=your_groq_api_key
 
-# Cloudinary (File Storage)
+# Optional Integrations
 CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
-
-# Tavily (Career Search / Fallback)
-TAVILY_API_KEY=your_tavily_key
-
-# Job Search APIs
-SERPER_API_KEY=your_serper_key
-JSEARCH_API_KEY=your_jsearch_key
+CLOUDINARY_API_KEY=your_cloudinary_key
+CLOUDINARY_API_SECRET=your_cloudinary_secret
 ```
 
-**Run the Backend:**
-```bash
-uvicorn main:app --reload
-```
-The backend will run on `http://localhost:8000`.
-
-### 3. Frontend Setup (Next.js / React)
-```bash
-cd ../frontend
-
-# Install dependencies
-npm install
-```
-
-**Required `.env.local` file in `/frontend`:**
-Create a `.env.local` file in the `frontend` folder with the following keys:
+### Frontend: `frontend/.env.local`
 ```env
-# Supabase (Database & Auth)
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_URL=https://nueopmjkktlyudnmecmz.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-
-# Backend API URL (for local development)
 NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
-**Run the Frontend:**
-```bash
-npm run dev
-```
-The frontend will run on `http://localhost:3000`.
+---
 
-## Architecture Highlights
-- **FastAPI**: Chosen for its high speed, asynchronous capabilities, and excellent integration with Python ML/NLP libraries.
-- **Next.js**: Chosen for SEO, fast rendering, and dynamic routing for user dashboards.
-- **Supabase**: Handles all Postgres relational data, JSONB storage for roadmap schemas, and Row Level Security.
-- **Groq**: Provides ultra-fast inference for the massive LLaMa-3 70B model, crucial for quick generation wait times.
+## 7. Docker Deployment (Optional)
+
+SkillGraph includes standard container definitions (`backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml`) for containerized deployment:
+
+```bash
+# Build and launch all containers
+docker-compose up --build
+
+# Stop all containers
+docker-compose down
+```
+* Backend runs at: `http://localhost:8000`
+* Frontend runs at: `http://localhost:3000`
+
+---
+
+## 8. Troubleshooting & FAQ
+
+#### Q1: "Port 8000 or Port 3000 already in use"
+* **Solution:** Double-click **`stop_project.bat`**. This automatically finds and terminates any zombie processes holding ports 8000 and 3000.
+
+#### Q2: PowerShell says "Script execution is disabled on this system"
+* **Solution:** Run PowerShell as Administrator and execute:
+  ```powershell
+  Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+  ```
+  Or simply use the provided `.bat` scripts (`run_project.bat`), which run via Command Prompt without PowerShell execution policy restrictions.
+
+#### Q3: Database returns `ConnectError: [Errno 11001] getaddrinfo failed`
+* **Solution:** This error indicates that the workstation has no active internet connection or DNS resolution failed. Verify that the PC is connected to the network to reach the Supabase Cloud database.
+
+#### Q4: Missing dependencies or import errors
+* **Solution:** Re-run **`install_dependencies.bat`** to verify and reinstall any missing Python or Node modules.

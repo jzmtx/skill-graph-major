@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { LogIn, GraduationCap, CheckCircle2 } from 'lucide-react';
+import { LogIn, GraduationCap, CheckCircle2, KeyRound, Sparkles, Building2, Briefcase, UserCheck, X, ExternalLink } from 'lucide-react';
 import { loginStudent, devLoginStudent } from '@/lib/api';
 import { loginCompany } from '@/lib/companyApi';
 import { loginTPO } from '@/lib/tpoApi';
@@ -10,12 +10,67 @@ import { loginAlumni } from '@/lib/alumniApi';
 
 type Role = 'student' | 'company' | 'tpo' | 'alumni';
 
+interface DemoAccount {
+  role: Role;
+  label: string;
+  category?: string;
+  name?: string;
+  email: string;
+  password: string;
+  desc: string;
+}
+
+const FEATURED_DEMOS: DemoAccount[] = [
+  { role: 'student', label: 'Aarav (Top Student)', email: 'Aarav@skillgraph.com', password: 'Aarav@123', desc: 'GLI 791 • L2 Badges • Google Shortlist' },
+  { role: 'student', label: 'Priya (AI Specialist)', email: 'Priya@skillgraph.com', password: 'Priya@123', desc: 'GLI 668 • Python & ML focus' },
+  { role: 'student', label: 'Nikhil (Novice Gatekept)', email: 'Nikhil@skillgraph.com', password: 'Nikhil@123', desc: 'GLI 300 • Rejection gate demo' },
+  { role: 'tpo', label: 'Prof. Amar (Canara TPO)', email: 'Tpo.canara@skillgraph.com', password: 'Tpo.canara@123', desc: '59 Students • Placement Analytics' },
+  { role: 'alumni', label: 'Thejas (Microsoft SDE)', email: 'Alumni.thejas@skillgraph.com', password: 'Alumni.thejas@123', desc: 'Referral & Open-Source Projects' },
+  { role: 'company', label: 'Google Recruiter', email: 'Recruiter.google@skillgraph.com', password: 'Recruiter.google@123', desc: 'Cloud Systems Job & ATS Shortlists' },
+];
+
+const ALL_DEMO_ACCOUNTS: DemoAccount[] = [
+  // Students
+  { role: 'student', category: 'Students', name: 'Aarav Sharma', label: 'Aarav (Star Student)', email: 'Aarav@skillgraph.com', password: 'Aarav@123', desc: 'GLI 791 • L2 Python/FastAPI Verified • Google Candidate' },
+  { role: 'student', category: 'Students', name: 'Priya Rao', label: 'Priya (AI Specialist)', email: 'Priya@skillgraph.com', password: 'Priya@123', desc: 'GLI 668 • Machine Learning & Data Focus • Amazon Applicant' },
+  { role: 'student', category: 'Students', name: 'Rohan Deshmukh', label: 'Rohan (Web Developer)', email: 'Rohan@skillgraph.com', password: 'Rohan@123', desc: 'GLI 580 • Full-stack React & Node.js • Microsoft Applicant' },
+  { role: 'student', category: 'Students', name: 'Kunal Patel', label: 'Kunal (DevOps / Systems)', email: 'Kunal@skillgraph.com', password: 'Kunal@123', desc: 'GLI 620 • Docker, CI/CD, Kubernetes' },
+  { role: 'student', category: 'Students', name: 'Sneha Patil', label: 'Sneha (Frontend Lead)', email: 'Sneha@skillgraph.com', password: 'Sneha@123', desc: 'GLI 645 • Modern Next.js UI Engineer' },
+  { role: 'student', category: 'Students', name: 'Nikhil Verma', label: 'Nikhil (Novice / Gatekept)', email: 'Nikhil@skillgraph.com', password: 'Nikhil@123', desc: 'GLI 300 • Shows ATS Gatekeeping & Rejection Flow' },
+
+  // TPO Officials
+  { role: 'tpo', category: 'TPO Officials', name: 'Prof. Amar Sharma', label: 'Canara Engg TPO', email: 'Tpo.canara@skillgraph.com', password: 'Tpo.canara@123', desc: '59 Students • Placement Analytics & Drive Management' },
+  { role: 'tpo', category: 'TPO Officials', name: 'Dr. Rajesh Shetty', label: 'Sahyadri College TPO', email: 'Tpo.sahyadri@skillgraph.com', password: 'Tpo.sahyadri@123', desc: 'Sahyadri Engineering College Analytics' },
+  { role: 'tpo', category: 'TPO Officials', name: 'Dr. K. V. Rao', label: 'NITK Surathkal TPO', email: 'Tpo.nitk@skillgraph.com', password: 'Tpo.nitk@123', desc: 'NITK Regional Placement Insights' },
+  { role: 'tpo', category: 'TPO Officials', name: 'Prof. Ananya Hegde', label: 'RVCE Bangalore TPO', email: 'Tpo.rvce@skillgraph.com', password: 'Tpo.rvce@123', desc: 'RVCE Tech Placement Cohort' },
+
+  // Alumni Mentors
+  { role: 'alumni', category: 'Alumni Mentors', name: 'Thejas Rao', label: 'Thejas (Microsoft SDE)', email: 'Alumni.thejas@skillgraph.com', password: 'Alumni.thejas@123', desc: 'Active Referral • Open Source Cloud Project' },
+  { role: 'alumni', category: 'Alumni Mentors', name: 'Kavya Patil', label: 'Kavya (Razorpay SDE)', email: 'Alumni.kavya@skillgraph.com', password: 'Alumni.kavya@123', desc: 'FinTech Backend Mentorship' },
+  { role: 'alumni', category: 'Alumni Mentors', name: 'Rohan Deshmukh', label: 'Rohan (Amazon AWS)', email: 'Alumni.rohan@skillgraph.com', password: 'Alumni.rohan@123', desc: 'Cloud Architect Referral Pipeline' },
+  { role: 'alumni', category: 'Alumni Mentors', name: 'Aditya Bhatt', label: 'Aditya (Google Systems)', email: 'Alumni.aditya@skillgraph.com', password: 'Alumni.aditya@123', desc: 'Distributed Systems & Algorithms Mentor' },
+
+  // Corporate Recruiters
+  { role: 'company', category: 'Corporate Recruiters', name: 'Pooja Varma', label: 'Google India Recruiter', email: 'Recruiter.google@skillgraph.com', password: 'Recruiter.google@123', desc: 'Cloud Systems Engineer Job • ATS Shortlists' },
+  { role: 'company', category: 'Corporate Recruiters', name: 'Rahul Nair', label: 'Microsoft IDC Recruiter', email: 'Recruiter.microsoft@skillgraph.com', password: 'Recruiter.microsoft@123', desc: 'Full Stack Engineer Job • Skill Scoring' },
+  { role: 'company', category: 'Corporate Recruiters', name: 'Sneha Menon', label: 'Amazon AWS Recruiter', email: 'Recruiter.amazon@skillgraph.com', password: 'Recruiter.amazon@123', desc: 'Cloud Solutions Architect Drive' },
+  { role: 'company', category: 'Corporate Recruiters', name: 'Vikram Sengupta', label: 'Razorpay Recruiter', email: 'Recruiter.razorpay@skillgraph.com', password: 'Recruiter.razorpay@123', desc: 'Payment Gateway Engineer Opening' },
+];
+
 export default function LoginPage() {
   const [role, setRole] = useState<Role>('student');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showAllCreds, setShowAllCreds] = useState(false);
+
+  const selectDemo = (acc: DemoAccount) => {
+    setRole(acc.role);
+    setEmail(acc.email);
+    setPassword(acc.password);
+    setError('');
+  };
 
   const handleDevLogin = async () => {
     setLoading(true);
@@ -131,9 +186,52 @@ export default function LoginPage() {
 
         {/* Right Side: Form */}
         <div className="w-full md:w-7/12 p-8 sm:p-10 flex flex-col justify-center">
-          <div className="mb-6">
+          <div className="mb-4">
             <h2 className="text-2xl font-bold text-stone-900 font-serif">Sign In to Your Portal</h2>
-            <p className="text-stone-500 text-xs mt-1">Select your platform role to continue.</p>
+            <p className="text-stone-500 text-xs mt-1">Select your platform role or click a demo account below.</p>
+          </div>
+
+          {/* Quick Demo Fill Bar */}
+          <div className="mb-5 p-3.5 bg-stone-50 rounded-xl border border-stone-200">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-stone-800">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Demo Accounts (1-Click Fill):</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllCreds(true)}
+                className="text-[11px] text-emerald-800 hover:text-emerald-950 font-bold underline cursor-pointer"
+              >
+                View All 18 Accounts
+              </button>
+            </div>
+            
+            <div className="flex flex-wrap gap-1.5">
+              {FEATURED_DEMOS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => selectDemo(acc)}
+                  className={`px-2.5 py-1 text-[11px] rounded-lg border transition-all flex items-center gap-1.5 cursor-pointer ${
+                    email.toLowerCase() === acc.email.toLowerCase() 
+                      ? 'bg-emerald-800 text-white border-emerald-900 font-bold shadow-2xs' 
+                      : 'bg-white text-stone-700 hover:bg-stone-100 border-stone-300 font-medium'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${
+                    acc.role === 'student' ? 'bg-emerald-500' :
+                    acc.role === 'tpo' ? 'bg-indigo-500' :
+                    acc.role === 'alumni' ? 'bg-amber-500' : 'bg-purple-500'
+                  }`} />
+                  <span>{acc.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <p className="text-[10px] text-stone-500 mt-2 font-serif italic">
+              All demo passwords: <span className="font-mono font-bold text-stone-700 not-italic">Acntname@123</span> (e.g., Aarav@123, Tpo.canara@123)
+            </p>
           </div>
 
           {/* Role Tabs */}
@@ -224,6 +322,93 @@ export default function LoginPage() {
           </div>
         </div>
       </div>
+
+      {/* All Demo Credentials Modal */}
+      {showAllCreds && (
+        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl border border-stone-300 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 sm:p-5 border-b border-stone-200 flex items-center justify-between bg-stone-50">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-emerald-800 text-white rounded-lg">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-serif font-bold text-base text-stone-900">Institutional Demo Credentials Directory</h3>
+                  <p className="text-xs text-stone-500">18 pre-seeded accounts across 4 platform roles. Click any card to auto-fill the login form.</p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setShowAllCreds(false)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200 cursor-pointer transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 sm:p-5 space-y-6">
+              {['Students', 'TPO Officials', 'Alumni Mentors', 'Corporate Recruiters'].map((cat) => {
+                const accountsInCat = ALL_DEMO_ACCOUNTS.filter(a => a.category === cat);
+                return (
+                  <div key={cat}>
+                    <div className="flex items-center gap-2 pb-2 mb-2.5 border-b border-stone-100">
+                      {cat === 'Students' && <GraduationCap className="w-4 h-4 text-emerald-800" />}
+                      {cat === 'TPO Officials' && <Building2 className="w-4 h-4 text-indigo-700" />}
+                      {cat === 'Alumni Mentors' && <UserCheck className="w-4 h-4 text-amber-700" />}
+                      {cat === 'Corporate Recruiters' && <Briefcase className="w-4 h-4 text-purple-700" />}
+                      <span className="text-xs font-bold uppercase tracking-wider text-stone-700">{cat}</span>
+                      <span className="text-[10px] text-stone-400 font-mono">({accountsInCat.length} seeded)</span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {accountsInCat.map((acc) => (
+                        <div 
+                          key={acc.email}
+                          onClick={() => {
+                            selectDemo(acc);
+                            setShowAllCreds(false);
+                          }}
+                          className={`p-3 rounded-xl border text-left cursor-pointer transition-all hover:border-emerald-700 hover:bg-stone-50 group ${
+                            email.toLowerCase() === acc.email.toLowerCase()
+                              ? 'border-emerald-800 bg-emerald-50/50 ring-1 ring-emerald-800'
+                              : 'border-stone-200 bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-bold text-xs text-stone-900 group-hover:text-emerald-900">{acc.name}</span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 font-medium">
+                              {acc.label}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-stone-600 truncate">{acc.email}</div>
+                          <div className="text-[10px] text-stone-500 mt-1 line-clamp-1">{acc.desc}</div>
+                          <div className="mt-2.5 flex items-center justify-between pt-1.5 border-t border-stone-100 text-[10px]">
+                            <span className="text-stone-400 font-mono">Password: <strong className="text-stone-700">{acc.password}</strong></span>
+                            <span className="text-emerald-800 font-bold group-hover:translate-x-0.5 transition-transform">Use &rarr;</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="p-3.5 bg-stone-50 border-t border-stone-200 flex items-center justify-between">
+              <span className="text-xs text-stone-500">
+                Password pattern for all accounts: <code className="bg-stone-200 px-1.5 py-0.5 rounded font-mono text-stone-800 font-bold">Acntname@123</code>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAllCreds(false)}
+                className="px-4 py-1.5 text-xs font-semibold bg-stone-200 hover:bg-stone-300 text-stone-800 rounded-lg cursor-pointer transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

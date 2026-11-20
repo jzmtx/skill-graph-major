@@ -87,10 +87,15 @@ def normalize_skills_batch(raw_skills: list) -> dict:
             db_aliases.update(aliases)
             supabase.table("skill_knowledge_graph").update({"aliases": list(db_aliases)}).eq("id", existing.data[0]["id"]).execute()
         else:
-            supabase.table("skill_knowledge_graph").insert({
-                "normalized_name": norm,
-                "aliases": aliases
-            }).execute()
+            try:
+                from services.knowledge_fusion import upsert_knowledge_graph_node
+                upsert_knowledge_graph_node(norm)
+            except Exception as e:
+                print(f"Failed to run knowledge fusion on {norm}: {e}")
+                supabase.table("skill_knowledge_graph").insert({
+                    "normalized_name": norm,
+                    "aliases": aliases
+                }).execute()
             
     # Trigger dynamic dependency mapping for the newly created skills
     new_norms = [norm for norm in new_mappings.values()]

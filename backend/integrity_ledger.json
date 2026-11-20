@@ -10,5 +10,101 @@
     "pts": -75,
     "color": "rose",
     "date": "2026-10-12T20:43:35.616715+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869174_0",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "smartphone",
+    "label": "Cheating Detected: Mobile Phone / Gadget \u2014 TypeScript",
+    "detail": "5 unauthorized mobile device / gadget photo scan(s) identified in camera during exam",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:14.221274+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869174_1",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "users",
+    "label": "Cheating Detected: Unauthorized Human Assistant \u2014 TypeScript",
+    "detail": "12 instance(s) of external person / assistant detected in camera frame assisting candidate",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:14.221274+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869176_0",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "smartphone",
+    "label": "Cheating Detected: Mobile Phone / Gadget \u2014 TypeScript",
+    "detail": "5 unauthorized mobile device / gadget photo scan(s) identified in camera during exam",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:16.519626+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869176_1",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "users",
+    "label": "Cheating Detected: Unauthorized Human Assistant \u2014 TypeScript",
+    "detail": "12 instance(s) of external person / assistant detected in camera frame assisting candidate",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:16.519626+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869188_0",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "smartphone",
+    "label": "Cheating Detected: Mobile Phone / Gadget \u2014 TypeScript",
+    "detail": "5 unauthorized mobile device / gadget photo scan(s) identified in camera during exam",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:28.466976+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869188_1",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "users",
+    "label": "Cheating Detected: Unauthorized Human Assistant \u2014 TypeScript",
+    "detail": "12 instance(s) of external person / assistant detected in camera frame assisting candidate",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:28.466976+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869194_0",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "smartphone",
+    "label": "Cheating Detected: Mobile Phone / Gadget \u2014 TypeScript",
+    "detail": "5 unauthorized mobile device / gadget photo scan(s) identified in camera during exam",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:34.373497+00:00"
+  },
+  {
+    "id": "penalty_533f9162-580c-44ea-8506-fb18c6676c6c_1791869194_1",
+    "student_id": "533f9162-580c-44ea-8506-fb18c6676c6c",
+    "type": "integrity_penalty",
+    "skill_name": "TypeScript",
+    "icon": "users",
+    "label": "Cheating Detected: Unauthorized Human Assistant \u2014 TypeScript",
+    "detail": "12 instance(s) of external person / assistant detected in camera frame assisting candidate",
+    "pts": -75,
+    "color": "rose",
+    "date": "2026-10-13T05:26:34.373497+00:00"
   }
 ]
