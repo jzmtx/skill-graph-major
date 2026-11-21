@@ -211,8 +211,9 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   ) => {
     const now = Date.now();
     const lastTime = lastViolationTimeRef.current[type] || 0;
-    const throttleWindow = type === 'blind_spot_gaze' ? 4500 : 3500;
+    const throttleWindow = type === 'blind_spot_gaze' ? 4500 : (type === 'mobile_phone' ? 10000 : 3500);
     if (now - lastTime < throttleWindow) return; // Throttle to prevent spam
+
     lastViolationTimeRef.current[type] = now;
 
     // Determine category and increment corresponding strike counter
@@ -1050,31 +1051,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               }
             }
           }
-
-          // Dual-lens camera check (e.g. dual camera phone at bottom-right or held in hand)
-          if (a1.lum < 52 && a2.lum < 52 && Math.abs(a1.surroundLum - a2.surroundLum) < 32) {
-            const phoneW = Math.max(34, Math.round(dist12 * 2.6));
-            const phoneH = Math.max(68, Math.round(phoneW * 2.0));
-            const scaleX = vWidth / w;
-            const scaleY = vHeight / h;
-
-            const minX = Math.min(a1.x, a2.x);
-            const minY = Math.min(a1.y, a2.y);
-            const boxX = Math.max(0, Math.round((minX - phoneW * 0.4) * scaleX));
-            const boxY = Math.max(0, Math.round((minY - 10) * scaleY));
-            const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
-            const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
-
-            return {
-              detected: true,
-              confidence: 0.92,
-              label: 'MOBILE PHONE (CAMERA SENSOR IDENTIFIED)',
-              bbox: [boxX, boxY, boxW, boxH]
-            };
-          }
         }
       }
     }
+
 
     // 2. Hand-Held Rectangular Phone Slab Occluding Lower Face / Neck or in Corner
     let bestSlab: { x: number; y: number; w: number; h: number; score: number } | null = null;
@@ -1427,24 +1407,6 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               }
 
               // Render RTX-Trained Neural AI Gadget Detection
-              if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
-                const [ax, ay, aw, ah] = aiDet.bbox;
-                oCtx.strokeStyle = '#dc2626';
-                oCtx.lineWidth = 3.5;
-                oCtx.strokeRect(ax, ay, aw, ah);
-
-                oCtx.fillStyle = 'rgba(220, 38, 38, 0.95)';
-                oCtx.fillRect(ax, Math.max(0, ay - 24), Math.min(270, vWidth - ax), 22);
-
-                oCtx.save();
-                oCtx.translate(ax + 4, Math.max(14, ay - 8));
-                oCtx.fillStyle = '#ffffff';
-                oCtx.font = 'bold 11px monospace';
-                oCtx.fillText(`${aiDet.label} ${(aiDet.confidence * 100).toFixed(0)}%`, 0, 0);
-                oCtx.restore();
-              }
-
-
               // Render RTX-Trained Neural AI Gadget Detection
               if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
                 const [ax, ay, aw, ah] = aiDet.bbox;
@@ -1462,15 +1424,14 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 oCtx.fillText(`${aiDet.label} ${(aiDet.confidence * 100).toFixed(0)}%`, 0, 0);
                 oCtx.restore();
               }
-
             }
           }
 
           // 4. Trigger Gadget Violations with Multi-frame Consensus (Debounce)
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current++;
-            // Require 2 frames if confidence >= 0.65, or 3 frames if moderate confidence (~1.0 - 1.5s)
-            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
+            // Require 3 consecutive frames with high confidence (~1.5s) to prevent any instantaneous glitch
+            const requiredFrames = gadgetConfidence >= 0.75 ? 3 : 4;
             if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
@@ -1479,11 +1440,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 `Prohibited Gadget Detected: ${gadgetName} identified in camera view (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
                 gadgetConfidence
               );
+              consecutivePhoneHitsRef.current = 0; // Reset counter so strikes don't spam!
             }
           } else {
             consecutivePhoneHitsRef.current = 0;
             setPhoneDetectedActive(false);
           }
+
 
           // 5. Trigger Multi-Person / Human Assistant / Absence Violations
           const personCount = distinctPersons.length;
@@ -1571,7 +1534,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current++;
-            if (consecutivePhoneHitsRef.current >= 2) {
+            if (consecutivePhoneHitsRef.current >= 3) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
               triggerViolation(
@@ -1579,11 +1542,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 `Prohibited Gadget Detected: ${gadgetName} identified by hardware camera sensor (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
                 gadgetConfidence
               );
+              consecutivePhoneHitsRef.current = 0;
             }
           } else {
             consecutivePhoneHitsRef.current = 0;
             setPhoneDetectedActive(false);
           }
+
 
           runCanvasHeuristicScan(video, canvas);
         }
