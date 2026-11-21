@@ -1146,21 +1146,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         const vWidth = video.videoWidth || 320;
         const vHeight = video.videoHeight || 240;
 
-        // Step A: Run the Deterministic Hardware Smartphone Camera & Pose Scanner on canvas
-        const hwGadget = scanForHandheldMobileDevice(video, canvas, vWidth, vHeight);
-
         let rawGadgetDetected = false;
         let gadgetConfidence = 0;
         let gadgetName = 'MOBILE PHONE';
 
-        if (hwGadget) {
-          rawGadgetDetected = true;
-          gadgetConfidence = hwGadget.confidence;
-          gadgetName = hwGadget.label;
-        }
-
-        // Step A2: Periodic Neural AI Verification using fine-tuned YOLOv8 (trained on RTX 3050 GPU)
+        // Step A: Periodic Neural AI Verification using fine-tuned YOLOv8 (trained on RTX 3050 GPU)
         const nowMs = Date.now();
+
         if (nowMs - lastBackendVerificationRef.current > 1800 && !isVerifyingWithAiRef.current) {
           lastBackendVerificationRef.current = nowMs;
           isVerifyingWithAiRef.current = true;
@@ -1388,25 +1380,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 }
               });
 
-              // Render Hardware Phone Detection if Identified by Camera Sensor
-              if (hwGadget) {
-                const [hx, hy, hw, hh] = hwGadget.bbox;
-                oCtx.strokeStyle = '#ef4444';
-                oCtx.lineWidth = 3.5;
-                oCtx.strokeRect(hx, hy, hw, hh);
-
-                oCtx.fillStyle = 'rgba(239, 68, 68, 0.95)';
-                oCtx.fillRect(hx, Math.max(0, hy - 22), 245, 22);
-
-                oCtx.save();
-                oCtx.translate(hx + 4, Math.max(14, hy - 6));
-                oCtx.fillStyle = '#ffffff';
-                oCtx.font = 'bold 11px monospace';
-                oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
-                oCtx.restore();
-              }
-
               // Render RTX-Trained Neural AI Gadget Detection
+
               // Render RTX-Trained Neural AI Gadget Detection
               if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
                 const [ax, ay, aw, ah] = aiDet.bbox;
@@ -1494,24 +1469,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               overlayCanvas.height = vHeight;
               oCtx.clearRect(0, 0, vWidth, vHeight);
 
-              if (hwGadget) {
-                const [hx, hy, hw, hh] = hwGadget.bbox;
-                oCtx.strokeStyle = '#ef4444';
-                oCtx.lineWidth = 3.5;
-                oCtx.strokeRect(hx, hy, hw, hh);
-
-                oCtx.fillStyle = 'rgba(239, 68, 68, 0.95)';
-                oCtx.fillRect(hx, Math.max(0, hy - 22), 245, 22);
-
-                oCtx.save();
-                oCtx.translate(hx + 4, Math.max(14, hy - 6));
-                oCtx.fillStyle = '#ffffff';
-                oCtx.font = 'bold 11px monospace';
-                oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
-                oCtx.restore();
-              }
-
               // Render RTX-Trained Neural AI Gadget Detection
+
               if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
                 const [ax, ay, aw, ah] = aiDet.bbox;
                 oCtx.strokeStyle = '#dc2626';
