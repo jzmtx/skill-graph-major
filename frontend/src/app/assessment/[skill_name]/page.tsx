@@ -85,9 +85,11 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
     tabSwitchStrikes: 0,
     webcamStrikes: 0,
     voiceStrikes: 0,
+    gazeStrikes: 0,
     tabPenaltyFlags: 0,
     webcamPenaltyFlags: 0,
     voicePenaltyFlags: 0,
+    gazePenaltyFlags: 0,
     totalPenaltyFlags: 0
   });
   const [violationNotice, setViolationNotice] = useState<{ show: boolean; reason: string; count: number }>({
@@ -543,6 +545,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
         tab_switch_strikes: categoryStats.tabSwitchStrikes,
         webcam_strikes: categoryStats.webcamStrikes,
         voice_strikes: categoryStats.voiceStrikes,
+        gaze_strikes: categoryStats.gazeStrikes,
       });
       
       setFinalPassed(res.passed);
@@ -624,10 +627,10 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             <div className="bg-stone-50 border border-stone-200 rounded-xl p-3.5 space-y-1">
               <span className="font-bold text-stone-900 flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-800" />
-                AI Camera Proctoring & Mobile Detection
+                AI Proctoring (3 Strikes Standard • 10 Gaze Warnings)
               </span>
               <p className="text-[11px] text-stone-500 leading-normal">
-                Webcam AI actively detects candidate attention and flags <strong className="text-stone-800">mobile phone photo-taking attempts</strong>. Window-switching, copy-paste, and screenshots are restricted.
+                Detects mobile gadgets, tabs, and microphone voice leaks (<strong className="text-stone-800">3 warning chances</strong>). Downward lap gaze allows <strong className="text-stone-800">10 warning chances</strong> before score penalties.
               </p>
             </div>
 
@@ -1060,7 +1063,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
               {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}
             </div>
 
-            {/* Proctoring Trust Indicator with 3-category summary */}
+            {/* Proctoring Trust Indicator with 4-category summary */}
             <div className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md border ${
               categoryStats.totalPenaltyFlags === 0 
                 ? 'bg-stone-100 border-stone-200 text-stone-700'
@@ -1073,11 +1076,11 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
               )}
               <span className="hidden sm:inline">
                 {categoryStats.totalPenaltyFlags === 0 
-                  ? 'Integrity Verified (3 Strikes/Category)' 
+                  ? 'Integrity Verified (3 Strikes Standard • 10 Gaze Warnings)' 
                   : `${categoryStats.totalPenaltyFlags} GLI Penalty Flags`}
               </span>
               <span className="sm:hidden">
-                {categoryStats.totalPenaltyFlags === 0 ? 'Verified' : `${categoryStats.totalPenaltyFlags}F`}
+                {categoryStats.totalPenaltyFlags === 0 ? 'Verified' : `${categoryStats.totalPenaltyFlags} Flags`}
               </span>
             </div>
 

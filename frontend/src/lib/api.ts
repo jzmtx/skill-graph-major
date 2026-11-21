@@ -95,6 +95,7 @@ export const completeAssessment = async (data: {
   tab_switch_strikes?: number;
   webcam_strikes?: number;
   voice_strikes?: number;
+  gaze_strikes?: number;
   node_id?: string;
   roadmap_id?: string;
 }) => {

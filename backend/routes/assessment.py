@@ -594,6 +594,7 @@ class CompleteAssessmentRequest(BaseModel):
     tab_switch_strikes: int = 0
     webcam_strikes: int = 0
     voice_strikes: int = 0
+    gaze_strikes: int = 0
 
 class SimulateCodeRequest(BaseModel):
     skill_name: str
@@ -645,32 +646,37 @@ def complete_assessment(req: CompleteAssessmentRequest):
 
         analytics = analyze_performance(req.skill_name, req.history)
         
-        # Categorized 3-Strike Threshold Calculation
-        # For each category: Strikes 1, 2, 3 are warning strikes. Only strikes > 3 increment penalty flags!
+        # Categorized Strike Threshold Calculation
+        # For standard categories: Strikes 1, 2, 3 are warning strikes. Only strikes > 3 increment penalty flags!
+        # For downward lap gaze: Strikes 1-10 are warning chances (accommodating natural thinking/reading). Only strikes > 10 increment penalty flags!
         tab_penalty_flags = max(0, req.tab_switch_strikes - 3)
         webcam_penalty_flags = max(0, req.webcam_strikes - 3)
         voice_penalty_flags = max(0, req.voice_strikes - 3)
+        gaze_penalty_flags = max(0, req.gaze_strikes - 10)
 
         # Fallback if raw violation_details passed without specific strike counts
-        if req.tab_switch_strikes == 0 and req.webcam_strikes == 0 and req.voice_strikes == 0 and req.violation_details:
+        if req.tab_switch_strikes == 0 and req.webcam_strikes == 0 and req.voice_strikes == 0 and req.gaze_strikes == 0 and req.violation_details:
             tab_raw = sum(1 for v in req.violation_details if v.get("category") == "tab_switch" or v.get("type") in ["tab_switch", "window_blur", "screenshot_attempt"])
-            webcam_raw = sum(1 for v in req.violation_details if v.get("category") == "webcam_issue" or v.get("type") in ["multiple_faces", "no_face", "blind_spot_gaze", "camera_tilt"])
+            webcam_raw = sum(1 for v in req.violation_details if v.get("category") == "webcam_issue" or v.get("type") in ["mobile_phone", "multiple_faces", "no_face", "camera_tilt", "camera_disconnected"])
             voice_raw = sum(1 for v in req.violation_details if v.get("category") == "voice_leak" or v.get("type") == "audio_leak")
+            gaze_raw = sum(1 for v in req.violation_details if v.get("category") == "blind_spot_gaze" or v.get("type") == "blind_spot_gaze")
             tab_penalty_flags = max(0, tab_raw - 3)
             webcam_penalty_flags = max(0, webcam_raw - 3)
             voice_penalty_flags = max(0, voice_raw - 3)
+            gaze_penalty_flags = max(0, gaze_raw - 10)
 
         # Itemized Cheating & Proctoring Violation Detection
         mobile_violations = [v for v in (req.violation_details or []) if v.get("type") == "mobile_phone"]
         assistant_violations = [v for v in (req.violation_details or []) if v.get("type") == "multiple_faces"]
         voice_violations = [v for v in (req.violation_details or []) if v.get("type") == "audio_leak"]
+        gaze_violations = [v for v in (req.violation_details or []) if v.get("type") == "blind_spot_gaze"]
 
         cheating_incidents = []
         total_cheating_gli_penalty = 0
 
         # 1. Mobile Phone / Camera / Electronic Gadget photo-capture attempts (-25 pts each)
-        if len(mobile_violations) > 0:
-            deduction = 25 * min(3, len(mobile_violations))
+        if len(mobile_violations) > 0 and webcam_penalty_flags > 0:
+            deduction = 25 * min(3, webcam_penalty_flags)
             total_cheating_gli_penalty += deduction
             cheating_incidents.append({
                 "label": f"Cheating Detected: Mobile Phone / Gadget — {req.skill_name}",
@@ -682,8 +688,8 @@ def complete_assessment(req: CompleteAssessmentRequest):
             })
 
         # 2. Unauthorized Human Assistant / Multiple Persons detected in camera frame (-25 pts each)
-        if len(assistant_violations) > 0:
-            deduction = 25 * min(3, len(assistant_violations))
+        if len(assistant_violations) > 0 and webcam_penalty_flags > 0:
+            deduction = 25 * min(3, webcam_penalty_flags)
             total_cheating_gli_penalty += deduction
             cheating_incidents.append({
                 "label": f"Cheating Detected: Unauthorized Human Assistant — {req.skill_name}",
@@ -694,13 +700,13 @@ def complete_assessment(req: CompleteAssessmentRequest):
                 "color": "rose"
             })
 
-        # 3. Audio / Voice Assistant Answering Leak (-20 pts each)
-        if len(voice_violations) > 0:
-            deduction = 20 * min(3, len(voice_violations))
+        # 3. Audio / Voice Assistant Answering Leak (-20 pts each beyond 3 warnings)
+        if voice_penalty_flags > 0:
+            deduction = 20 * voice_penalty_flags
             total_cheating_gli_penalty += deduction
             cheating_incidents.append({
                 "label": f"Audio Leak: External Voice / Assistant Speaking — {req.skill_name}",
-                "detail": f"{len(voice_violations)} incident(s) of assistant answering or candidate verbalizing questions detected",
+                "detail": f"{voice_penalty_flags} penalty flag(s) for vocalizing questions or receiving outside voice assistance beyond 3 warnings",
                 "pts": -deduction,
                 "type": "integrity_penalty",
                 "icon": "mic-off",
@@ -720,12 +726,28 @@ def complete_assessment(req: CompleteAssessmentRequest):
                 "color": "rose"
             })
 
+        # 5. Excess Downward Lap Gaze beyond 10 warning chances (-10 pts per flag)
+        if gaze_penalty_flags > 0:
+            deduction = 10 * gaze_penalty_flags
+            total_cheating_gli_penalty += deduction
+            cheating_incidents.append({
+                "label": f"Proctoring Violation: Downward Lap Gaze Warning Limit Exceeded — {req.skill_name}",
+                "detail": f"{gaze_penalty_flags} penalty flag(s) for sustained downward gaze / looking at desk or lap beyond the 10-warning allowance",
+                "pts": -deduction,
+                "type": "integrity_penalty",
+                "icon": "eye-off",
+                "color": "rose"
+            })
+
         # Calculate Competency Exam Score Deduction from Cheating
         score_penalty = min(75, int(total_cheating_gli_penalty * 0.75))
         effective_score = max(0, req.score_percentage - score_penalty)
 
         # Severe academic malpractice prevents passing the assessment
-        has_severe_cheating = (len(mobile_violations) > 0 or len(assistant_violations) > 0 or total_cheating_gli_penalty >= 35)
+        has_severe_cheating = (
+            (webcam_penalty_flags > 0 and (len(mobile_violations) > 0 or len(assistant_violations) > 0))
+            or total_cheating_gli_penalty >= 45
+        )
 
         # Persist Negative Integrity Deductions into Ledger for GLI History
         if cheating_incidents and req.student_id:

@@ -21,7 +21,7 @@ export interface ProctoringViolation {
     | 'camera_tilt'
     | 'audio_leak'
     | 'camera_disconnected';
-  category: 'tab_switch' | 'webcam_issue' | 'voice_leak' | 'security';
+  category: 'tab_switch' | 'webcam_issue' | 'voice_leak' | 'blind_spot_gaze' | 'security';
   strikeCount: number;
   isPenaltyFlag: boolean;
   reason: string;
@@ -32,9 +32,11 @@ export interface CategoryStrikeStats {
   tabSwitchStrikes: number;
   webcamStrikes: number;
   voiceStrikes: number;
+  gazeStrikes: number;
   tabPenaltyFlags: number;
   webcamPenaltyFlags: number;
   voicePenaltyFlags: number;
+  gazePenaltyFlags: number;
   totalPenaltyFlags: number;
 }
 
@@ -56,6 +58,7 @@ function computeIoU(b1: [number, number, number, number] | number[], b2: [number
 interface QuestionAudioMetadata {
   questionKeywords: string[];
   questionPhrases: string[];
+  questionTrigrams: string[];
   rareKeywords: string[];
   optionPhrases: { text: string; phrase: string }[];
   optionKeywordsMap: { text: string; keywords: string[] }[];
@@ -108,14 +111,16 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   const [showLogDrawer, setShowLogDrawer] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
 
-  // Categorized 3-Strike Rule States
+  // Categorized Strike Rule States: 3 Strikes Standard • 10 Gaze Warnings
   const [tabSwitchStrikes, setTabSwitchStrikes] = useState(0);
   const [webcamStrikes, setWebcamStrikes] = useState(0);
   const [voiceStrikes, setVoiceStrikes] = useState(0);
+  const [gazeStrikes, setGazeStrikes] = useState(0);
 
   const tabSwitchStrikesRef = useRef(0);
   const webcamStrikesRef = useRef(0);
   const voiceStrikesRef = useRef(0);
+  const gazeStrikesRef = useRef(0);
 
   // Threat & Telemetry States
   const [phoneDetectedActive, setPhoneDetectedActive] = useState(false);
@@ -178,7 +183,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     }, durationMs);
   }, [onBlackoutChange]);
 
-  // Dispatch violation event with type throttling and categorized 3-strike rules
+  // Dispatch violation event with type throttling and categorized 3-strike / 10-gaze rules
   const triggerViolation = useCallback((
     type: ProctoringViolation['type'],
     rawReason: string,
@@ -186,7 +191,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   ) => {
     const now = Date.now();
     const lastTime = lastViolationTimeRef.current[type] || 0;
-    if (now - lastTime < 3500) return; // Throttle to prevent spam
+    const throttleWindow = type === 'blind_spot_gaze' ? 4500 : 3500;
+    if (now - lastTime < throttleWindow) return; // Throttle to prevent spam
     lastViolationTimeRef.current[type] = now;
 
     // Determine category and increment corresponding strike counter
@@ -199,41 +205,59 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       tabSwitchStrikesRef.current += 1;
       strikeCount = tabSwitchStrikesRef.current;
       setTabSwitchStrikes(strikeCount);
-    } else if (type === 'mobile_phone' || type === 'multiple_faces' || type === 'no_face' || type === 'blind_spot_gaze' || type === 'camera_tilt' || type === 'camera_disconnected') {
-      category = 'webcam_issue';
-      webcamStrikesRef.current += 1;
-      strikeCount = webcamStrikesRef.current;
-      setWebcamStrikes(strikeCount);
+      isPenaltyFlag = strikeCount > 3;
+    } else if (type === 'blind_spot_gaze') {
+      category = 'blind_spot_gaze';
+      gazeStrikesRef.current += 1;
+      strikeCount = gazeStrikesRef.current;
+      setGazeStrikes(strikeCount);
+      isPenaltyFlag = strikeCount > 10;
     } else if (type === 'audio_leak') {
       category = 'voice_leak';
       voiceStrikesRef.current += 1;
       strikeCount = voiceStrikesRef.current;
       setVoiceStrikes(strikeCount);
+      isPenaltyFlag = strikeCount > 3;
+    } else if (type === 'mobile_phone' || type === 'multiple_faces' || type === 'no_face' || type === 'camera_tilt' || type === 'camera_disconnected') {
+      category = 'webcam_issue';
+      webcamStrikesRef.current += 1;
+      strikeCount = webcamStrikesRef.current;
+      setWebcamStrikes(strikeCount);
+      isPenaltyFlag = strikeCount > 3;
     } else {
       category = 'security';
       strikeCount = 1;
+      isPenaltyFlag = false;
     }
-
-    isPenaltyFlag = strikeCount > 3;
 
     // Compute updated stats
     const stats: CategoryStrikeStats = {
       tabSwitchStrikes: tabSwitchStrikesRef.current,
       webcamStrikes: webcamStrikesRef.current,
       voiceStrikes: voiceStrikesRef.current,
+      gazeStrikes: gazeStrikesRef.current,
       tabPenaltyFlags: Math.max(0, tabSwitchStrikesRef.current - 3),
       webcamPenaltyFlags: Math.max(0, webcamStrikesRef.current - 3),
       voicePenaltyFlags: Math.max(0, voiceStrikesRef.current - 3),
+      gazePenaltyFlags: Math.max(0, gazeStrikesRef.current - 10),
       totalPenaltyFlags: (
         Math.max(0, tabSwitchStrikesRef.current - 3) +
         Math.max(0, webcamStrikesRef.current - 3) +
-        Math.max(0, voiceStrikesRef.current - 3)
+        Math.max(0, voiceStrikesRef.current - 3) +
+        Math.max(0, gazeStrikesRef.current - 10)
       )
     };
 
     // Format human-readable strike/flag explanation
     let reason = rawReason;
-    if (category !== 'security') {
+    if (category === 'blind_spot_gaze') {
+      if (strikeCount <= 10) {
+        reason = `[Gaze Warning ${strikeCount}/10]: ${rawReason} (10 warnings allowed for thinking/keyboard glances before penalties)`;
+      } else {
+        const excessFlags = strikeCount - 10;
+        reason = `[GAZE PENALTY FLAG #${excessFlags} INCURRED]: ${rawReason} (Downward gaze warning limit exceeded: ${strikeCount} total occurrences. Directly reduces GLI score)`;
+      }
+    } else if (category !== 'security') {
       if (strikeCount <= 3) {
         reason = `[Strike ${strikeCount}/3 - Warning]: ${rawReason} (3 warnings permitted per category before GLI penalties)`;
       } else {
@@ -285,20 +309,35 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     return () => clearTimeout(timer);
   }, [isAlertVisible]);
 
-  // Request Webcam Stream
+  // Request Webcam & Microphone Stream
   const startCamera = useCallback(async () => {
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("Webcam access not supported in this browser");
+        throw new Error("Webcam and microphone access not supported in this browser");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          facingMode: 'user'
-        },
-        audio: false
-      });
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 480 },
+            height: { ideal: 360 },
+            facingMode: 'user'
+          },
+          audio: true
+        });
+      } catch (audioErr) {
+        // Fallback to video only if microphone access is unavailable
+        console.warn("[Proctoring] Microphone access unavailable, continuing with video only:", audioErr);
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 480 },
+            height: { ideal: 360 },
+            facingMode: 'user'
+          },
+          audio: false
+        });
+      }
 
       streamRef.current = stream;
       if (videoRef.current) {
@@ -327,6 +366,14 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           setHasPermission(true);
           setCameraError(null);
           onCameraStatusChange?.(true, null);
+        };
+      }
+
+      // Track microphone disconnection if available
+      const audioTrack = stream.getAudioTracks()[0];
+      if (audioTrack) {
+        audioTrack.onended = () => {
+          triggerViolation('audio_leak', 'Microphone hardware was disconnected or disabled during assessment.');
         };
       }
 
@@ -456,6 +503,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   const { 
     questionKeywords, 
     questionPhrases, 
+    questionTrigrams,
     rareKeywords,
     optionPhrases,
     optionKeywordsMap
@@ -474,6 +522,11 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       if (!COMMON_STOPWORDS.has(rawQWords[i]) || !COMMON_STOPWORDS.has(rawQWords[i + 1])) {
         qPhrases.push(`${rawQWords[i]} ${rawQWords[i + 1]}`);
       }
+    }
+
+    const qTrigrams: string[] = [];
+    for (let i = 0; i < rawQWords.length - 2; i++) {
+      qTrigrams.push(`${rawQWords[i]} ${rawQWords[i + 1]} ${rawQWords[i + 2]}`);
     }
 
     const rareQ = qTokens.filter(w => w.length >= 5);
@@ -508,6 +561,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     return {
       questionKeywords: Array.from(new Set(qTokens)),
       questionPhrases: Array.from(new Set(qPhrases)),
+      questionTrigrams: Array.from(new Set(qTrigrams)),
       rareKeywords: Array.from(new Set(rareQ)),
       optionPhrases: optPhrases,
       optionKeywordsMap: optKwMap
@@ -542,7 +596,27 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           .split(/\s+/)
           .filter(Boolean);
 
-        // 0. Assistant Dictating Answers & Option Choices
+        // 0. AI Voice Assistant Activation & Prompt Triggers
+        const AI_ASSISTANT_TRIGGERS = [
+          'hey siri', 'siri', 'ok google', 'okay google', 'alexa',
+          'chatgpt', 'chat gpt', 'copilot', 'gemini',
+          'solve this question', 'solve this problem', 'what does this code do',
+          'what is the answer to', 'tell me the answer for', 'search for the question',
+          'explain this code', 'which of the following is correct',
+          'find the correct option'
+        ];
+        for (const trigger of AI_ASSISTANT_TRIGGERS) {
+          if (cleanSpoken.includes(trigger)) {
+            triggerViolation(
+              'audio_leak',
+              `AI Assistant Query Detected: Candidate invoked voice assistant ("${trigger.toUpperCase()}"). Querying outside AI tools via microphone is strictly prohibited.`,
+              0.98
+            );
+            return;
+          }
+        }
+
+        // 1. Assistant Dictating Answers & Option Choices
         const ASSISTANT_ANSWER_PATTERNS = [
           'option a', 'option b', 'option c', 'option d',
           'option 1', 'option 2', 'option 3', 'option 4',
@@ -651,7 +725,19 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           }
         }
 
-        // 4. 2-word phrase matches from question
+        // 4. Consecutive 3-word question matches (reading question text directly aloud)
+        for (const trigram of questionTrigrams) {
+          if (trigram.length >= 8 && cleanSpoken.includes(trigram)) {
+            triggerViolation(
+              'audio_leak',
+              `Audio Alert: Candidate reading active question text aloud ("${trigram}"). Whispering or vocalizing questions to assistants/microphone is prohibited.`,
+              0.96
+            );
+            return;
+          }
+        }
+
+        // 5. 2-word phrase matches from question
         for (const phrase of questionPhrases) {
           if (cleanSpoken.includes(phrase)) {
             triggerViolation(
@@ -663,7 +749,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           }
         }
 
-        // 5. Rare / specialized terminology match (e.g. "polymorphism", "recursion")
+        // 6. Rare / specialized terminology match (e.g. "polymorphism", "recursion")
         const rareMatches = rareKeywords.filter((kw: string) => spokenWords.includes(kw));
         if (rareMatches.length >= 1) {
           triggerViolation(
@@ -674,7 +760,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           return;
         }
 
-        // 6. Multiple general question keywords spoken (>= 2)
+        // 7. Multiple general question keywords spoken (>= 2)
         const matches = questionKeywords.filter((kw: string) => spokenWords.includes(kw));
         if (matches.length >= 2) {
           triggerViolation(
@@ -704,7 +790,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         speechRecognitionRef.current = null;
       }
     };
-  }, [isActive, questionKeywords, questionPhrases, rareKeywords, optionPhrases, optionKeywordsMap, triggerViolation]);
+  }, [isActive, questionKeywords, questionPhrases, questionTrigrams, rareKeywords, optionPhrases, optionKeywordsMap, triggerViolation]);
 
   // Low-Light Adaptive Computer Vision Engine (Zero False-Positives in Night/Dim Light)
   const runCanvasHeuristicScan = useCallback((video: HTMLVideoElement, canvas: HTMLCanvasElement) => {
@@ -725,6 +811,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     let totalLuminance = 0;
     let faceTopLuminance = 0;
     let faceBottomLuminance = 0;
+    let faceTopSkin = 0;
+    let faceBottomSkin = 0;
     let facePixelCount = 0;
     let centerSilhouettePixels = 0;
 
@@ -769,8 +857,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       if (py > h * 0.15 && py < h * 0.65 && px > w * 0.25 && px < w * 0.75) {
         if (isSkin) {
           facePixelCount++;
-          if (py < h * 0.40) faceTopLuminance += lum;
-          else faceBottomLuminance += lum;
+          if (py < h * 0.40) {
+            faceTopSkin++;
+            faceTopLuminance += lum;
+          } else {
+            faceBottomSkin++;
+            faceBottomLuminance += lum;
+          }
         }
       }
     }
@@ -792,10 +885,36 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     } else {
       consecutiveAbsenceFramesRef.current = 0;
       setPersonStatus('normal');
-    }
 
-    // Natural head movement and screen reading are allowed; no false-positive downward gaze flags
-    setGazeStatus('center');
+      // 2. Downward Lap Gaze Detection (looking down towards lap / under desk)
+      // When head is tilted downward, crown/hair tilts forward toward camera, causing top skin to drop
+      const isLookingDownAtLap = facePixelCount >= 20 && (
+        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.20) ||
+        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.25 && !isNightVision)
+      );
+
+      if (isLookingDownAtLap) {
+        consecutiveDownwardFramesRef.current++;
+        // 7 consecutive frames (3.5s) of sustained downward gaze triggers warning/violation
+        if (consecutiveDownwardFramesRef.current >= 7) {
+          setGazeStatus('downward_lap');
+          triggerViolation(
+            'blind_spot_gaze',
+            'Downward Lap Gaze Detected: Candidate continuously looking down towards lap or under-desk area for > 3.5s. Potential concealed mobile device or notes. Please focus on the screen.',
+            0.88
+          );
+          // Debounce to allow student to return gaze without flooding
+          consecutiveDownwardFramesRef.current = 2;
+        } else if (consecutiveDownwardFramesRef.current >= 3) {
+          setGazeStatus('downward_lap');
+        }
+      } else {
+        if (consecutiveDownwardFramesRef.current > 0) {
+          consecutiveDownwardFramesRef.current = 0;
+        }
+        setGazeStatus('center');
+      }
+    }
   }, [triggerViolation]);
 
   // Main Detection Loop (Scans every 500ms)
@@ -856,31 +975,61 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
             }
           }
 
-          // 2. Gadget & Mobile Electronic Device Identification
+          // 2. Gadget & Mobile Electronic Device Identification with Aspect-Ratio & Proximity Filtering
           predictions.forEach((p: any) => {
             const cls = (p.class || '').toLowerCase();
             const score = p.score || 0;
-            const [, , w, h] = p.bbox;
+            const [x, y, w, h] = p.bbox;
 
             // Reject noise dots or background walls spanning entire view
-            if (w < 16 || h < 16 || w > vWidth * 0.90 || h > vHeight * 0.90) return;
+            if (w < 18 || h < 18 || w > vWidth * 0.88 || h > vHeight * 0.88) return;
+
+            // Compute aspect ratio: Phones are oblong rectangles (~1.4 to ~2.6)
+            const longSide = Math.max(w, h);
+            const shortSide = Math.max(1, Math.min(w, h));
+            const aspectRatio = longSide / shortSide;
+
+            let isNearCandidate = false;
+            if (candidateBox) {
+              const [cx, cy, cw, ch] = candidateBox;
+              const phoneCenterX = x + w / 2;
+              const phoneCenterY = y + h / 2;
+              const candCenterX = cx + cw / 2;
+              const candCenterY = cy + ch / 2;
+              const dist = Math.hypot(phoneCenterX - candCenterX, phoneCenterY - candCenterY);
+              isNearCandidate = dist < Math.max(cw, ch) * 0.90;
+            }
 
             let isGadget = false;
             let label = '';
 
-            if (cls === 'cell phone' && score >= 0.28) {
-              isGadget = true;
-              label = 'MOBILE PHONE';
-            } else if (cls === 'remote' && score >= 0.32) {
+            if (cls === 'cell phone') {
+              // Reject square shapes (aspectRatio < 1.25) like hands, watches, mugs unless extremely high confidence
+              if (aspectRatio < 1.25) {
+                if (score >= 0.70) {
+                  isGadget = true;
+                  label = 'MOBILE PHONE';
+                }
+              } else if (aspectRatio >= 1.35) {
+                // High confidence rectangular mobile phone profile
+                if (score >= 0.38 || (score >= 0.30 && isNearCandidate)) {
+                  isGadget = true;
+                  label = 'MOBILE PHONE';
+                }
+              } else if (score >= 0.48) {
+                isGadget = true;
+                label = 'MOBILE PHONE';
+              }
+            } else if (cls === 'remote' && score >= 0.40 && aspectRatio >= 1.4) {
               isGadget = true;
               label = 'REMOTE GADGET';
-            } else if (cls === 'camera' && score >= 0.32) {
+            } else if (cls === 'camera' && score >= 0.38) {
               isGadget = true;
               label = 'CAMERA DEVICE';
-            } else if (cls === 'laptop' && score >= 0.38) {
+            } else if (cls === 'laptop' && score >= 0.45 && w * h > 5000) {
               isGadget = true;
               label = 'SECONDARY LAPTOP';
-            } else if ((cls === 'tv' || cls === 'monitor') && score >= 0.42) {
+            } else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) {
               isGadget = true;
               label = 'EXTERNAL MONITOR';
             }
@@ -937,14 +1086,32 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 const cls = (p.class || '').toLowerCase();
                 const score = p.score || 0;
                 const [x, y, w, h] = p.bbox;
-                if (w < 16 || h < 16 || w > vWidth * 0.90 || h > vHeight * 0.90) return;
+                if (w < 18 || h < 18 || w > vWidth * 0.88 || h > vHeight * 0.88) return;
+
+                const longSide = Math.max(w, h);
+                const shortSide = Math.max(1, Math.min(w, h));
+                const aspectRatio = longSide / shortSide;
+
+                let isNearCandidate = false;
+                if (candidateBox) {
+                  const [cx, cy, cw, ch] = candidateBox;
+                  const phoneCenterX = x + w / 2;
+                  const phoneCenterY = y + h / 2;
+                  const candCenterX = cx + cw / 2;
+                  const candCenterY = cy + ch / 2;
+                  const dist = Math.hypot(phoneCenterX - candCenterX, phoneCenterY - candCenterY);
+                  isNearCandidate = dist < Math.max(cw, ch) * 0.90;
+                }
 
                 let label = '';
-                if (cls === 'cell phone' && score >= 0.28) label = 'MOBILE PHONE';
-                else if (cls === 'remote' && score >= 0.32) label = 'REMOTE GADGET';
-                else if (cls === 'camera' && score >= 0.32) label = 'CAMERA DEVICE';
-                else if (cls === 'laptop' && score >= 0.38) label = 'SECONDARY LAPTOP';
-                else if ((cls === 'tv' || cls === 'monitor') && score >= 0.42) label = 'EXTERNAL MONITOR';
+                if (cls === 'cell phone') {
+                  if (aspectRatio >= 1.35 && (score >= 0.38 || (score >= 0.30 && isNearCandidate))) label = 'MOBILE PHONE';
+                  else if (aspectRatio < 1.25 && score >= 0.70) label = 'MOBILE PHONE';
+                  else if (score >= 0.48) label = 'MOBILE PHONE';
+                } else if (cls === 'remote' && score >= 0.40 && aspectRatio >= 1.4) label = 'REMOTE GADGET';
+                else if (cls === 'camera' && score >= 0.38) label = 'CAMERA DEVICE';
+                else if (cls === 'laptop' && score >= 0.45 && w * h > 5000) label = 'SECONDARY LAPTOP';
+                else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) label = 'EXTERNAL MONITOR';
 
                 if (label) {
                   oCtx.strokeStyle = '#ef4444';
@@ -965,14 +1132,17 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
             }
           }
 
-          // 4. Trigger Gadget Violations
+          // 4. Trigger Gadget Violations with Multi-frame Consensus (Debounce)
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current++;
-            if (consecutivePhoneHitsRef.current >= 1) {
+            // Require 2 frames if confidence >= 0.65, or 3 frames if moderate confidence (~1.5s)
+            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
+            if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
+              triggerBlackout(3000);
               triggerViolation(
                 'mobile_phone',
-                `Prohibited Gadget Detected: ${gadgetName} identified in camera view (${(gadgetConfidence * 100).toFixed(0)}% confidence). Devices strictly prohibited during exam.`,
+                `Prohibited Gadget Detected: ${gadgetName} identified in camera view (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
                 gadgetConfidence
               );
             }
@@ -1345,7 +1515,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                   <span className="text-stone-500">•</span>
                   <span>
                     {gazeStatus === 'downward_lap' ? (
-                      <span className="text-amber-400 font-bold animate-pulse">👁️ Gaze: Lap</span>
+                      <span className="text-amber-400 font-bold animate-pulse">👁️ Gaze: Lap ({gazeStrikes}/10)</span>
                     ) : gazeStatus === 'tilted' ? (
                       <span className="text-amber-400 font-bold">⚠️ Screen Tilt</span>
                     ) : (
@@ -1361,8 +1531,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           </div>
         )}
 
-        {/* 3-Category Strike Meter */}
-        <div className="grid grid-cols-3 gap-1 px-2.5 py-2 bg-stone-900 border-t border-stone-800 text-[10px] font-mono text-center">
+        {/* 4-Category Strike Meter: 3 Strikes Standard • 10 Gaze Warnings */}
+        <div className="grid grid-cols-4 gap-1 px-2 py-2 bg-stone-900 border-t border-stone-800 text-[10px] font-mono text-center">
           <div className={`p-1 rounded border transition-colors ${
             tabSwitchStrikes > 3 
               ? 'bg-red-950/80 border-red-500 text-red-300 font-bold' 
@@ -1370,8 +1540,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               ? 'bg-amber-950/60 border-amber-500/50 text-amber-300' 
               : 'bg-stone-950 border-stone-800 text-stone-400'
           }`}>
-            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Tab Switch</div>
-            <div className="mt-0.5">{tabSwitchStrikes}/3 {tabSwitchStrikes > 3 ? `(+${tabSwitchStrikes - 3} flag)` : ''}</div>
+            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Tab</div>
+            <div className="mt-0.5">{tabSwitchStrikes}/3 {tabSwitchStrikes > 3 ? `(+${tabSwitchStrikes - 3}F)` : ''}</div>
           </div>
 
           <div className={`p-1 rounded border transition-colors ${
@@ -1381,8 +1551,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               ? 'bg-amber-950/60 border-amber-500/50 text-amber-300' 
               : 'bg-stone-950 border-stone-800 text-stone-400'
           }`}>
-            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Webcam/Assist</div>
-            <div className="mt-0.5">{webcamStrikes}/3 {webcamStrikes > 3 ? `(+${webcamStrikes - 3} flag)` : ''}</div>
+            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Gadget/Cam</div>
+            <div className="mt-0.5">{webcamStrikes}/3 {webcamStrikes > 3 ? `(+${webcamStrikes - 3}F)` : ''}</div>
           </div>
 
           <div className={`p-1 rounded border transition-colors ${
@@ -1392,8 +1562,19 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               ? 'bg-amber-950/60 border-amber-500/50 text-amber-300' 
               : 'bg-stone-950 border-stone-800 text-stone-400'
           }`}>
-            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Voice/Pronounce</div>
-            <div className="mt-0.5">{voiceStrikes}/3 {voiceStrikes > 3 ? `(+${voiceStrikes - 3} flag)` : ''}</div>
+            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Voice/Mic</div>
+            <div className="mt-0.5">{voiceStrikes}/3 {voiceStrikes > 3 ? `(+${voiceStrikes - 3}F)` : ''}</div>
+          </div>
+
+          <div className={`p-1 rounded border transition-colors ${
+            gazeStrikes > 10 
+              ? 'bg-red-950/80 border-red-500 text-red-300 font-bold' 
+              : gazeStrikes > 0 
+              ? 'bg-amber-950/60 border-amber-500/50 text-amber-300' 
+              : 'bg-stone-950 border-stone-800 text-stone-400'
+          }`}>
+            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Lap Gaze</div>
+            <div className="mt-0.5">{gazeStrikes}/10 {gazeStrikes > 10 ? `(+${gazeStrikes - 10}F)` : ''}</div>
           </div>
         </div>
 
@@ -1408,7 +1589,12 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           </button>
           
           {(() => {
-            const totalPenaltyFlags = Math.max(0, tabSwitchStrikes - 3) + Math.max(0, webcamStrikes - 3) + Math.max(0, voiceStrikes - 3);
+            const totalPenaltyFlags = (
+              Math.max(0, tabSwitchStrikes - 3) +
+              Math.max(0, webcamStrikes - 3) +
+              Math.max(0, voiceStrikes - 3) +
+              Math.max(0, gazeStrikes - 10)
+            );
             return (
               <span className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full ${
                 totalPenaltyFlags === 0 
