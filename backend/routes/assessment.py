@@ -872,3 +872,36 @@ def explain_question(req: ExplainRequest):
     except Exception as e:
         print("Explain error:", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+class ProctorVerifyFrameRequest(BaseModel):
+    frame_base64: str
+    skill_name: Optional[str] = None
+    student_id: Optional[str] = None
+
+@router.post("/proctor/verify-frame")
+def verify_proctor_frame(req: ProctorVerifyFrameRequest):
+    """
+    Real-time neural verification of proctoring webcam frames using our fine-tuned
+    YOLOv8-Nano model trained on RTX 3050 GPU for exam-specific phone and gadget poses.
+    """
+    try:
+        from services.proctor_detector import detector
+        import base64
+        
+        raw_b64 = req.frame_base64
+        if "," in raw_b64:
+            raw_b64 = raw_b64.split(",", 1)[1]
+        
+        img_bytes = base64.b64decode(raw_b64)
+        result = detector.detect_from_bytes(img_bytes, confidence_threshold=0.35)
+        return result
+    except Exception as e:
+        print("[ProctorVerifyFrame] Error:", e)
+        return {
+            "detected": False,
+            "confidence": 0.0,
+            "label": "",
+            "bbox": [],
+            "error": str(e)
+        }
+

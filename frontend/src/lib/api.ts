@@ -172,3 +172,15 @@ export const acceptStudentInvitation = async (student_id: string, link_id: strin
   const response = await api.post(`/api/auth/me/${student_id}/invitations/${link_id}/accept`);
   return response.data;
 };
+
+export const verifyProctorFrame = async (data: { frame_base64: string; skill_name?: string; student_id?: string }) => {
+  try {
+    const response = await api.post('/api/assessment/proctor/verify-frame', data, {
+      timeout: 3500
+    });
+    return response.data;
+  } catch (error) {
+    return { detected: false, confidence: 0, label: '', bbox: [] };
+  }
+};
+

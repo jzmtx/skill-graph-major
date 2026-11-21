@@ -5,13 +5,16 @@ from dotenv import load_dotenv, dotenv_values
 import json
 import random
 
+env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+load_dotenv(env_path)
 load_dotenv()
 
-env_vars = dotenv_values(".env")
-keys_str = env_vars.get("GROQ_API_KEYS", env_vars.get("GROQ_API_KEY", ""))
+env_vars = dotenv_values(env_path) if os.path.exists(env_path) else dotenv_values(".env")
+keys_str = os.getenv("GROQ_API_KEYS", os.getenv("GROQ_API_KEY", env_vars.get("GROQ_API_KEYS", env_vars.get("GROQ_API_KEY", ""))))
 key_list = [k.strip() for k in keys_str.split(",") if k.strip()]
 _current_key_idx = 0
-client = Groq(api_key=key_list[_current_key_idx] if key_list else None)
+client = Groq(api_key=key_list[_current_key_idx]) if key_list else None
+
 
 KNOWN_PROGRAMMABLE = {
     "python", "c++", "cpp", "java", "javascript", "js", "typescript", "ts",

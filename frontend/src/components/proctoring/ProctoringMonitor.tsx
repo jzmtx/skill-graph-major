@@ -11,6 +11,8 @@ import {
   getCachedProctoringModel, 
   isProctoringModelReady 
 } from '@/lib/proctoringModelLoader';
+import { verifyProctorFrame } from '@/lib/api';
+
 
 export interface ProctoringViolation {
   id: string;
@@ -153,6 +155,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   const consecutiveAbsenceFramesRef = useRef(0);
   const blackoutTimerRef = useRef<NodeJS.Timeout | null>(null);
   const speechRecognitionRef = useRef<any>(null);
+  const latestAiDetectionRef = useRef<{ bbox: number[]; label: string; confidence: number; timestamp: number } | null>(null);
+  const lastBackendVerificationRef = useRef<number>(0);
+  const isVerifyingWithAiRef = useRef<boolean>(false);
+
 
   // Play subtle warning tone via Web Audio API
   const playAlertSound = useCallback(() => {
@@ -801,10 +807,11 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       const b = data[i + 2];
       const lum = (0.299 * r + 0.587 * g + 0.114 * b);
 
-      // Light-adaptive skin tone evaluation
+      // Light-adaptive & shadow-tolerant skin tone evaluation (works in dim room or backlit webcam)
       const isSkin = isNightVision
-        ? (r > 30 && r >= g && r >= b && lum > 12)
-        : (r > 60 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 12);
+        ? (r > 26 && r >= g && r >= b && lum > 10)
+        : ((r > 38 && g > 24 && b > 16 && (r - b) >= 4 && (r >= g || Math.abs(r - g) <= 12) && lum > 20) ||
+           (r > 55 && g > 35 && b > 20 && r > g && r > b && (r - g) > 8));
 
       if (isSkin) skinPixels++;
 
@@ -856,7 +863,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     // 1. Presence check with low-light tolerance
     const isCandidatePresent = isNightVision
       ? (skinRatio >= 0.015 || centerSilhouettePixels > 80)
-      : (skinRatio >= 0.035);
+      : (skinRatio >= 0.025 || centerSilhouettePixels > 60);
 
     if (!isCandidatePresent) {
       consecutiveAbsenceFramesRef.current++;
@@ -870,18 +877,18 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       setPersonStatus('normal');
 
       // 2. Downward Lap Gaze Detection (looking down towards lap / desk / under desk)
-      const isLookingDownAtLap = facePixelCount >= 18 && (
-        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.22) ||
-        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.26 && !isNightVision)
+      const isLookingDownAtLap = facePixelCount >= 10 && (
+        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.38) ||
+        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.35 && !isNightVision)
       );
 
       // 3. Eye Gaze Out of Screen / Looking Away Detection (Yaw rotation or sideways pupil drift)
       const faceYawRatio = faceLeftSkin / Math.max(1, faceRightSkin);
-      const isHeadTurnedAway = facePixelCount >= 20 && (faceYawRatio > 2.05 || faceYawRatio < 0.48);
+      const isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 12) && (faceYawRatio > 1.50 || faceYawRatio < 0.62);
       const isPupilsShiftedAway = (
-        eyeLeftMinLum < 58 && eyeRightMinLum < 58 && (
-          (eyeLeftPupilX > 0 && eyeLeftPupilX < w * 0.31 && eyeRightPupilX > 0 && eyeRightPupilX < w * 0.57) ||
-          (eyeLeftPupilX > 0 && eyeLeftPupilX > w * 0.41 && eyeRightPupilX > 0 && eyeRightPupilX > w * 0.69)
+        eyeLeftMinLum < 68 && eyeRightMinLum < 68 && (
+          (eyeLeftPupilX > 0 && eyeLeftPupilX < w * 0.32 && eyeRightPupilX > 0 && eyeRightPupilX < w * 0.58) ||
+          (eyeLeftPupilX > 0 && eyeLeftPupilX > w * 0.40 && eyeRightPupilX > 0 && eyeRightPupilX > w * 0.68)
         )
       );
       const isLookingAwayFromScreen = isHeadTurnedAway || isPupilsShiftedAway;
@@ -890,10 +897,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         consecutiveDownwardFramesRef.current++;
         consecutiveAwayFramesRef.current = 0;
 
-        // Fast screen soft-blur trigger: within 2 frames (1.0s), blur screen!
-        if (consecutiveDownwardFramesRef.current >= 2) {
-          setGazeStatus('downward_lap');
-        }
+        // Instant screen soft-blur trigger: on the 1st frame itself, blur screen to protect test content!
+        setGazeStatus('downward_lap');
 
         // Formal strike after sustained downward gaze (5 frames = ~2.5s)
         if (consecutiveDownwardFramesRef.current >= 5) {
@@ -908,10 +913,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         consecutiveAwayFramesRef.current++;
         consecutiveDownwardFramesRef.current = 0;
 
-        // Fast screen soft-blur trigger: within 2 frames (1.0s), blur screen!
-        if (consecutiveAwayFramesRef.current >= 2) {
-          setGazeStatus('away');
-        }
+        // Instant screen soft-blur trigger: on the 1st frame itself, blur screen to protect test content!
+        setGazeStatus('away');
 
         // Formal strike after sustained looking away (5 frames = ~2.5s)
         if (consecutiveAwayFramesRef.current >= 5) {
@@ -1176,6 +1179,40 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           gadgetName = hwGadget.label;
         }
 
+        // Step A2: Periodic Neural AI Verification using fine-tuned YOLOv8 (trained on RTX 3050 GPU)
+        const nowMs = Date.now();
+        if (nowMs - lastBackendVerificationRef.current > 1800 && !isVerifyingWithAiRef.current) {
+          lastBackendVerificationRef.current = nowMs;
+          isVerifyingWithAiRef.current = true;
+          try {
+            const frameSnap = canvas.toDataURL('image/jpeg', 0.60);
+            verifyProctorFrame({ frame_base64: frameSnap }).then((res) => {
+              if (res && res.detected && res.confidence >= 0.38) {
+                latestAiDetectionRef.current = {
+                  bbox: res.bbox && res.bbox.length === 4 ? res.bbox : [vWidth * 0.45, vHeight * 0.45, vWidth * 0.4, vHeight * 0.5],
+                  label: res.label || 'MOBILE PHONE (RTX-TRAINED AI CONFIRMED)',
+                  confidence: res.confidence,
+                  timestamp: Date.now()
+                };
+              }
+            }).catch(() => {}).finally(() => {
+              isVerifyingWithAiRef.current = false;
+            });
+          } catch {
+            isVerifyingWithAiRef.current = false;
+          }
+        }
+
+        const aiDet = latestAiDetectionRef.current;
+        if (aiDet && (nowMs - aiDet.timestamp < 3200)) {
+          rawGadgetDetected = true;
+          if (aiDet.confidence > gadgetConfidence) {
+            gadgetConfidence = aiDet.confidence;
+            gadgetName = aiDet.label;
+          }
+        }
+
+
         if (cocoModelRef.current) {
           // Detect candidate objects & gadgets with high sensitivity (minScore: 0.28, maxBoxes: 20)
           const predictions = await cocoModelRef.current.detect(video, 20, 0.28);
@@ -1388,6 +1425,44 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
                 oCtx.restore();
               }
+
+              // Render RTX-Trained Neural AI Gadget Detection
+              if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
+                const [ax, ay, aw, ah] = aiDet.bbox;
+                oCtx.strokeStyle = '#dc2626';
+                oCtx.lineWidth = 3.5;
+                oCtx.strokeRect(ax, ay, aw, ah);
+
+                oCtx.fillStyle = 'rgba(220, 38, 38, 0.95)';
+                oCtx.fillRect(ax, Math.max(0, ay - 24), Math.min(270, vWidth - ax), 22);
+
+                oCtx.save();
+                oCtx.translate(ax + 4, Math.max(14, ay - 8));
+                oCtx.fillStyle = '#ffffff';
+                oCtx.font = 'bold 11px monospace';
+                oCtx.fillText(`${aiDet.label} ${(aiDet.confidence * 100).toFixed(0)}%`, 0, 0);
+                oCtx.restore();
+              }
+
+
+              // Render RTX-Trained Neural AI Gadget Detection
+              if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
+                const [ax, ay, aw, ah] = aiDet.bbox;
+                oCtx.strokeStyle = '#dc2626';
+                oCtx.lineWidth = 3.5;
+                oCtx.strokeRect(ax, ay, aw, ah);
+
+                oCtx.fillStyle = 'rgba(220, 38, 38, 0.95)';
+                oCtx.fillRect(ax, Math.max(0, ay - 24), Math.min(270, vWidth - ax), 22);
+
+                oCtx.save();
+                oCtx.translate(ax + 4, Math.max(14, ay - 8));
+                oCtx.fillStyle = '#ffffff';
+                oCtx.font = 'bold 11px monospace';
+                oCtx.fillText(`${aiDet.label} ${(aiDet.confidence * 100).toFixed(0)}%`, 0, 0);
+                oCtx.restore();
+              }
+
             }
           }
 
@@ -1472,6 +1547,25 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
                 oCtx.restore();
               }
+
+              // Render RTX-Trained Neural AI Gadget Detection
+              if (aiDet && (nowMs - aiDet.timestamp < 3200) && aiDet.bbox && aiDet.bbox.length === 4) {
+                const [ax, ay, aw, ah] = aiDet.bbox;
+                oCtx.strokeStyle = '#dc2626';
+                oCtx.lineWidth = 3.5;
+                oCtx.strokeRect(ax, ay, aw, ah);
+
+                oCtx.fillStyle = 'rgba(220, 38, 38, 0.95)';
+                oCtx.fillRect(ax, Math.max(0, ay - 24), Math.min(270, vWidth - ax), 22);
+
+                oCtx.save();
+                oCtx.translate(ax + 4, Math.max(14, ay - 8));
+                oCtx.fillStyle = '#ffffff';
+                oCtx.font = 'bold 11px monospace';
+                oCtx.fillText(`${aiDet.label} ${(aiDet.confidence * 100).toFixed(0)}%`, 0, 0);
+                oCtx.restore();
+              }
+
             }
           }
 

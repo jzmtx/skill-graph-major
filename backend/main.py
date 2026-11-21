@@ -4,11 +4,12 @@ import os
 from dotenv import load_dotenv
 import asyncio
 
+load_dotenv()
+
 # We will import our routers here
 from routes import auth, colleges, skills, assessment, project, admin, roadmaps, resources, company, jobs, tpo, alumni, upload, opensource, communications
 import database
 
-load_dotenv()
 
 app = FastAPI(title="SkillGraph API", version="1.0.0")
 
