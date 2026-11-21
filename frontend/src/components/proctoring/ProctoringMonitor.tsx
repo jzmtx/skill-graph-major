@@ -147,6 +147,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   const lastViolationTimeRef = useRef<Record<string, number>>({});
   const audioCtxRef = useRef<AudioContext | null>(null);
   const consecutiveDownwardFramesRef = useRef(0);
+  const consecutiveAwayFramesRef = useRef(0);
   const consecutiveTiltFramesRef = useRef(0);
   const consecutivePhoneHitsRef = useRef(0);
   const consecutiveAbsenceFramesRef = useRef(0);
@@ -745,7 +746,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     };
   }, [isActive, questionKeywords, questionPhrases, questionTrigrams, rareKeywords, optionPhrases, optionKeywordsMap, triggerViolation]);
 
-  // Low-Light Adaptive Computer Vision Engine (Zero False-Positives in Night/Dim Light)
+  // Low-Light Adaptive Computer Vision Engine (Immediate Out-of-Screen Gaze & Downward Lap Detection)
   const runCanvasHeuristicScan = useCallback((video: HTMLVideoElement, canvas: HTMLCanvasElement) => {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
@@ -766,8 +767,16 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     let faceBottomLuminance = 0;
     let faceTopSkin = 0;
     let faceBottomSkin = 0;
+    let faceLeftSkin = 0;
+    let faceRightSkin = 0;
     let facePixelCount = 0;
     let centerSilhouettePixels = 0;
+
+    // Eye band tracking
+    let eyeLeftPupilX = -1;
+    let eyeLeftMinLum = 255;
+    let eyeRightPupilX = -1;
+    let eyeRightMinLum = 255;
 
     const sampledCount = len / 16;
 
@@ -794,7 +803,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
       // Light-adaptive skin tone evaluation
       const isSkin = isNightVision
-        ? (r > 30 && r >= g && r >= b && lum > 12) // Relaxed chroma for dark/shadowed faces in night light
+        ? (r > 30 && r >= g && r >= b && lum > 12)
         : (r > 60 && g > 40 && b > 20 && r > g && r > b && Math.abs(r - g) > 12);
 
       if (isSkin) skinPixels++;
@@ -806,16 +815,37 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         }
       }
 
-      // Upper face quadrant
-      if (py > h * 0.15 && py < h * 0.65 && px > w * 0.25 && px < w * 0.75) {
+      // Upper face quadrant analysis
+      if (py > h * 0.14 && py < h * 0.70 && px > w * 0.18 && px < w * 0.82) {
         if (isSkin) {
           facePixelCount++;
-          if (py < h * 0.40) {
+          if (py < h * 0.42) {
             faceTopSkin++;
             faceTopLuminance += lum;
           } else {
             faceBottomSkin++;
             faceBottomLuminance += lum;
+          }
+
+          if (px < w * 0.50) {
+            faceLeftSkin++;
+          } else {
+            faceRightSkin++;
+          }
+        }
+
+        // Eye band pupil tracking
+        if (py >= h * 0.22 && py <= h * 0.40) {
+          if (px >= w * 0.24 && px <= w * 0.48) {
+            if (lum < eyeLeftMinLum) {
+              eyeLeftMinLum = lum;
+              eyeLeftPupilX = px;
+            }
+          } else if (px >= w * 0.52 && px <= w * 0.76) {
+            if (lum < eyeRightMinLum) {
+              eyeRightMinLum = lum;
+              eyeRightPupilX = px;
+            }
           }
         }
       }
@@ -830,7 +860,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
     if (!isCandidatePresent) {
       consecutiveAbsenceFramesRef.current++;
-      const absenceThreshold = isNightVision ? 8 : 4; // Tolerates low-light shadows without false alarms
+      const absenceThreshold = isNightVision ? 8 : 4;
       if (consecutiveAbsenceFramesRef.current >= absenceThreshold) {
         setPersonStatus('absent');
         triggerViolation('no_face', 'Candidate absent from camera view or camera obstructed.', 0.82);
@@ -839,33 +869,63 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       consecutiveAbsenceFramesRef.current = 0;
       setPersonStatus('normal');
 
-      // 2. Downward Lap Gaze Detection (looking down towards lap / under desk)
-      // When head is tilted downward, crown/hair tilts forward toward camera, causing top skin to drop
-      const isLookingDownAtLap = facePixelCount >= 20 && (
-        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.20) ||
-        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.25 && !isNightVision)
+      // 2. Downward Lap Gaze Detection (looking down towards lap / desk / under desk)
+      const isLookingDownAtLap = facePixelCount >= 18 && (
+        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.22) ||
+        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.26 && !isNightVision)
       );
+
+      // 3. Eye Gaze Out of Screen / Looking Away Detection (Yaw rotation or sideways pupil drift)
+      const faceYawRatio = faceLeftSkin / Math.max(1, faceRightSkin);
+      const isHeadTurnedAway = facePixelCount >= 20 && (faceYawRatio > 2.05 || faceYawRatio < 0.48);
+      const isPupilsShiftedAway = (
+        eyeLeftMinLum < 58 && eyeRightMinLum < 58 && (
+          (eyeLeftPupilX > 0 && eyeLeftPupilX < w * 0.31 && eyeRightPupilX > 0 && eyeRightPupilX < w * 0.57) ||
+          (eyeLeftPupilX > 0 && eyeLeftPupilX > w * 0.41 && eyeRightPupilX > 0 && eyeRightPupilX > w * 0.69)
+        )
+      );
+      const isLookingAwayFromScreen = isHeadTurnedAway || isPupilsShiftedAway;
 
       if (isLookingDownAtLap) {
         consecutiveDownwardFramesRef.current++;
-        // 7 consecutive frames (3.5s) of sustained downward gaze triggers warning/violation
-        if (consecutiveDownwardFramesRef.current >= 7) {
+        consecutiveAwayFramesRef.current = 0;
+
+        // Fast screen soft-blur trigger: within 2 frames (1.0s), blur screen!
+        if (consecutiveDownwardFramesRef.current >= 2) {
           setGazeStatus('downward_lap');
+        }
+
+        // Formal strike after sustained downward gaze (5 frames = ~2.5s)
+        if (consecutiveDownwardFramesRef.current >= 5) {
           triggerViolation(
             'blind_spot_gaze',
-            'Downward Lap Gaze Detected: Candidate continuously looking down towards lap or under-desk area for > 3.5s. Potential concealed mobile device or notes. Please focus on the screen.',
+            'Downward Lap Gaze Detected: Candidate looking down towards lap or desk for > 2.5s. Potential concealed device or notes. Please focus on the screen.',
             0.88
           );
-          // Debounce to allow student to return gaze without flooding
-          consecutiveDownwardFramesRef.current = 2;
-        } else if (consecutiveDownwardFramesRef.current >= 3) {
-          setGazeStatus('downward_lap');
+          consecutiveDownwardFramesRef.current = 2; // debounced
+        }
+      } else if (isLookingAwayFromScreen) {
+        consecutiveAwayFramesRef.current++;
+        consecutiveDownwardFramesRef.current = 0;
+
+        // Fast screen soft-blur trigger: within 2 frames (1.0s), blur screen!
+        if (consecutiveAwayFramesRef.current >= 2) {
+          setGazeStatus('away');
+        }
+
+        // Formal strike after sustained looking away (5 frames = ~2.5s)
+        if (consecutiveAwayFramesRef.current >= 5) {
+          triggerViolation(
+            'blind_spot_gaze',
+            'Eye Gaze Out of Screen: Candidate looking away from assessment window (off-screen/sideways) for > 2.5s. Please look directly at the screen.',
+            0.88
+          );
+          consecutiveAwayFramesRef.current = 2; // debounced
         }
       } else {
-        if (consecutiveDownwardFramesRef.current > 0) {
-          consecutiveDownwardFramesRef.current = 0;
-        }
-        setGazeStatus('center');
+        consecutiveDownwardFramesRef.current = 0;
+        consecutiveAwayFramesRef.current = 0;
+        setGazeStatus('center'); // Instantly unblur screen when eyes return!
       }
     }
   }, [triggerViolation]);
@@ -904,7 +964,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       return (r > 60 && g > 35 && b > 20 && r > g && r > b && (r - g) > 10);
     };
 
-    // 1. Triple & Dual Lens Camera Island Detector (e.g. Purple/Black/Silver backplate with dark circular apertures)
+    // 1. Triple & Dual Lens Camera Island Detector (Supports Vertical, Corner & Tilted Phone Angles)
     interface DarkAperture {
       x: number;
       y: number;
@@ -913,12 +973,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     }
     const apertures: DarkAperture[] = [];
 
-    for (let y = Math.floor(h * 0.12); y < Math.floor(h * 0.85); y += 3) {
-      for (let x = Math.floor(w * 0.12); x < Math.floor(w * 0.88); x += 3) {
+    // Comprehensive scan across full camera view including corners and edges
+    for (let y = Math.floor(h * 0.08); y < Math.floor(h * 0.98); y += 2) {
+      for (let x = Math.floor(w * 0.04); x < Math.floor(w * 0.98); x += 2) {
         const centerLum = getLum(x, y);
-        if (centerLum > 65) continue; // Modern camera lenses are dark apertures (lum < 65)
+        if (centerLum > 68) continue;
 
-        const r = 5;
+        const r = 4;
         const leftLum = getLum(x - r, y);
         const rightLum = getLum(x + r, y);
         const topLum = getLum(x, y - r);
@@ -926,10 +987,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         const avgSurround = (leftLum + rightLum + topLum + botLum) / 4;
         const minSurround = Math.min(leftLum, rightLum, topLum, botLum);
 
-        if (avgSurround - centerLum >= 20 && minSurround - centerLum >= 12) {
+        if (avgSurround - centerLum >= 18 && minSurround - centerLum >= 10) {
           const surroundIsSkin = isSkin(x - r, y) && isSkin(x + r, y);
           if (!surroundIsSkin) {
-            const exists = apertures.some(a => Math.hypot(a.x - x, a.y - y) < 6);
+            const exists = apertures.some(a => Math.hypot(a.x - x, a.y - y) < 5);
             if (!exists) {
               apertures.push({ x, y, lum: centerLum, surroundLum: avgSurround });
             }
@@ -938,7 +999,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       }
     }
 
-    // Check for vertical camera lens alignment
+    // Check for camera lens alignment (vertical or tilted up to 45 degrees)
     for (let i = 0; i < apertures.length; i++) {
       for (let j = 0; j < apertures.length; j++) {
         if (i === j) continue;
@@ -946,29 +1007,34 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         const a2 = apertures[j];
         if (a2.y <= a1.y) continue;
 
-        const dx12 = Math.abs(a1.x - a2.x);
+        const dist12 = Math.hypot(a1.x - a2.x, a2.y - a1.y);
         const dy12 = a2.y - a1.y;
+        const dx12 = Math.abs(a1.x - a2.x);
 
-        if (dx12 <= 5 && dy12 >= 6 && dy12 <= 28) {
-          // Look for 3rd lens (e.g. Samsung Galaxy / iPhone Pro triple camera bump)
+        // Lens pair spacing between 6px and 34px, tilt angle up to 45 deg
+        if (dist12 >= 6 && dist12 <= 34 && dy12 >= 3 && dx12 <= dy12 * 1.1) {
+          // Look for 3rd lens (triple camera bump)
           for (let k = 0; k < apertures.length; k++) {
             if (k === i || k === j) continue;
             const a3 = apertures[k];
             if (a3.y <= a2.y) continue;
 
-            const dx23 = Math.abs(a2.x - a3.x);
+            const dist23 = Math.hypot(a2.x - a3.x, a3.y - a2.y);
             const dy23 = a3.y - a2.y;
+            const dx23 = Math.abs(a2.x - a3.x);
 
-            if (dx23 <= 5 && dy23 >= 6 && dy23 <= 28) {
-              const ratio = dy12 / dy23;
-              if (ratio >= 0.55 && ratio <= 1.8) {
-                const phoneW = Math.max(38, Math.round(dy12 * 2.8));
+            if (dist23 >= 6 && dist23 <= 34 && dy23 >= 3 && dx23 <= dy23 * 1.1) {
+              const ratio = dist12 / dist23;
+              if (ratio >= 0.50 && ratio <= 1.9) {
+                const phoneW = Math.max(38, Math.round(dist12 * 2.8));
                 const phoneH = Math.max(76, Math.round(phoneW * 2.0));
                 const scaleX = vWidth / w;
                 const scaleY = vHeight / h;
 
-                const boxX = Math.max(0, Math.round((a2.x - phoneW * 0.5) * scaleX));
-                const boxY = Math.max(0, Math.round((a1.y - 12) * scaleY));
+                const minX = Math.min(a1.x, a2.x, a3.x);
+                const minY = Math.min(a1.y, a2.y, a3.y);
+                const boxX = Math.max(0, Math.round((minX - phoneW * 0.4) * scaleX));
+                const boxY = Math.max(0, Math.round((minY - 12) * scaleY));
                 const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
                 const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
 
@@ -982,22 +1048,24 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
             }
           }
 
-          // Dual-lens camera check
-          if (a1.lum < 45 && a2.lum < 45 && Math.abs(a1.surroundLum - a2.surroundLum) < 28) {
-            const phoneW = Math.max(34, Math.round(dy12 * 2.6));
+          // Dual-lens camera check (e.g. dual camera phone at bottom-right or held in hand)
+          if (a1.lum < 52 && a2.lum < 52 && Math.abs(a1.surroundLum - a2.surroundLum) < 32) {
+            const phoneW = Math.max(34, Math.round(dist12 * 2.6));
             const phoneH = Math.max(68, Math.round(phoneW * 2.0));
             const scaleX = vWidth / w;
             const scaleY = vHeight / h;
 
-            const boxX = Math.max(0, Math.round((a1.x - phoneW * 0.5) * scaleX));
-            const boxY = Math.max(0, Math.round((a1.y - 10) * scaleY));
+            const minX = Math.min(a1.x, a2.x);
+            const minY = Math.min(a1.y, a2.y);
+            const boxX = Math.max(0, Math.round((minX - phoneW * 0.4) * scaleX));
+            const boxY = Math.max(0, Math.round((minY - 10) * scaleY));
             const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
             const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
 
             return {
               detected: true,
-              confidence: 0.91,
-              label: 'MOBILE PHONE (DUAL CAMERA SENSOR)',
+              confidence: 0.92,
+              label: 'MOBILE PHONE (CAMERA SENSOR IDENTIFIED)',
               bbox: [boxX, boxY, boxW, boxH]
             };
           }
@@ -1005,12 +1073,12 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       }
     }
 
-    // 2. Hand-Held Vertical Rectangular Phone Slab Occluding Lower Face / Neck
+    // 2. Hand-Held Rectangular Phone Slab Occluding Lower Face / Neck or in Corner
     let bestSlab: { x: number; y: number; w: number; h: number; score: number } | null = null;
-    for (let boxH = 46; boxH <= 82; boxH += 8) {
-      const boxW = Math.round(boxH / 2.0); // Standard vertical smartphone aspect ratio ~1:2
-      for (let by = Math.floor(h * 0.22); by <= h - boxH - 4; by += 6) {
-        for (let bx = Math.floor(w * 0.20); bx <= w - boxW - Math.floor(w * 0.20); bx += 6) {
+    for (let boxH = 44; boxH <= 86; boxH += 7) {
+      const boxW = Math.round(boxH / 2.0);
+      for (let by = Math.floor(h * 0.18); by <= h - boxH - 2; by += 5) {
+        for (let bx = Math.floor(w * 0.08); bx <= w - boxW - Math.floor(w * 0.06); bx += 5) {
           let nonSkinCount = 0;
           let colorVariation = 0;
           let firstR = -1, firstG = -1, firstB = -1;
@@ -1048,7 +1116,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           const nonSkinRatio = nonSkinCount / Math.max(1, sampleTotal);
           const avgDev = nonSkinCount > 1 ? colorVariation / nonSkinCount : 999;
 
-          if (nonSkinRatio >= 0.80 && avgDev < 54 && fingerTouches >= 3) {
+          if (nonSkinRatio >= 0.78 && avgDev < 56 && fingerTouches >= 2) {
             const score = (nonSkinRatio * 100) - (avgDev * 0.4) + (fingerTouches * 2.5);
             if (!bestSlab || score > bestSlab.score) {
               bestSlab = { x: bx, y: by, w: boxW, h: boxH, score };
@@ -1058,7 +1126,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       }
     }
 
-    if (bestSlab && bestSlab.score >= 70) {
+    if (bestSlab && bestSlab.score >= 68) {
       const scaleX = vWidth / w;
       const scaleY = vHeight / h;
       return {
@@ -1807,7 +1875,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               ? 'bg-amber-950/60 border-amber-500/50 text-amber-300' 
               : 'bg-stone-950 border-stone-800 text-stone-400'
           }`}>
-            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Lap Gaze</div>
+            <div className="text-[9px] text-stone-400 uppercase tracking-tighter truncate">Gaze/Screen</div>
             <div className="mt-0.5">{gazeStrikes}/10 {gazeStrikes > 10 ? `(+${gazeStrikes - 10}F)` : ''}</div>
           </div>
         </div>

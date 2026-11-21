@@ -1273,17 +1273,27 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </div>
           ) : question ? (
             <div className="relative">
-              {/* Adaptive Screen Soft-Blur Overlay on Downward Lap Gaze */}
-              {activeGazeStatus === 'downward_lap' && (
+              {/* Adaptive Screen Soft-Blur Overlay on Eye Gaze Out-of-Screen / Downward Lap Gaze */}
+              {activeGazeStatus !== 'center' && (
                 <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-stone-950/40 backdrop-blur-xs rounded-xl animate-in fade-in duration-200 pointer-events-none">
                   <div className="bg-amber-950/95 border-2 border-amber-500 text-amber-100 px-5 py-4 rounded-2xl shadow-2xl flex items-center gap-3.5 max-w-md">
                     <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
                       <EyeOff className="w-5 h-5 text-amber-400 animate-bounce" />
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-amber-200 uppercase tracking-wider font-mono">Content Paused • Downward Gaze</div>
+                      <div className="text-xs font-bold text-amber-200 uppercase tracking-wider font-mono">
+                        {activeGazeStatus === 'away' 
+                          ? 'Content Paused • Eye Gaze Out of Screen'
+                          : activeGazeStatus === 'tilted'
+                          ? 'Content Paused • Camera Angle Tilted'
+                          : 'Content Paused • Downward Lap Gaze'}
+                      </div>
                       <div className="text-[11px] text-amber-300/90 mt-0.5 leading-snug">
-                        Looking down towards your lap or desk is restricted. Please look up and face the screen to resume.
+                        {activeGazeStatus === 'away'
+                          ? 'Your eyes or face have turned away from the examination window. Please look directly at the screen to resume.'
+                          : activeGazeStatus === 'tilted'
+                          ? 'Please adjust your screen angle so your face is centered in the camera frame.'
+                          : 'Looking down towards your lap or desk is restricted. Please look up and face the screen to resume.'}
                       </div>
                     </div>
                   </div>
@@ -1291,7 +1301,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
               )}
 
               <div className={`bg-white rounded-xl shadow-sm border border-stone-200 p-6 md:p-8 animate-in fade-in duration-200 relative overflow-hidden transition-all duration-300 ${
-                activeGazeStatus === 'downward_lap' ? 'blur-md select-none pointer-events-none' : ''
+                activeGazeStatus !== 'center' ? 'blur-md select-none pointer-events-none' : ''
               }`}>
               
               {/* Forensic Stationery Watermark: Crisp diagonal watermark across background that AI Vision captures on photo without cluttering question view */}
