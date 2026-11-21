@@ -891,10 +891,19 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </button>
           </div>
 
+          {/* 5-Point Workspace & Gaze Calibration Modal */}
+          <WorkspaceCalibrationModal
+            isOpen={isCalibrationOpen}
+            onCalibrationComplete={handleCalibrationComplete}
+            onCancel={() => setIsCalibrationOpen(false)}
+            stream={preCheckStreamRef.current}
+          />
+
         </div>
       </div>
     );
   }
+
 
   // ==========================================
   // COMPLETION SCREEN
@@ -1664,15 +1673,6 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
           calibrationProfile={calibrationProfile}
         />
       )}
-
-      {/* 5-Point Workspace & Gaze Calibration Modal */}
-      <WorkspaceCalibrationModal
-        isOpen={isCalibrationOpen}
-        onCalibrationComplete={handleCalibrationComplete}
-        onCancel={() => setIsCalibrationOpen(false)}
-        stream={preCheckStreamRef.current}
-      />
-
     </div>
   );
 }

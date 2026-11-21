@@ -888,12 +888,16 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       let isHeadTurnedAway = false;
       const faceYawRatio = faceLeftSkin / Math.max(1, faceRightSkin);
 
+      const foreheadLum = faceTopSkin > 0 ? (faceTopLuminance / faceTopSkin) : ambientLum;
+      const eyesLum = faceBottomSkin > 0 ? (faceBottomLuminance / faceBottomSkin) : ambientLum;
+      const eyeToForeheadRatio = eyesLum / Math.max(1, foreheadLum);
+
       if (calibrationProfile && calibrationProfile.backgroundLocked) {
         // High-precision calibrated gaze tracking based on 5-point setup!
         const normCenterY = facePixelCount > 0 ? (faceTopSkin * 0.28 + faceBottomSkin * 0.58) / facePixelCount : 0.38;
         isLookingDownAtLap = (facePixelCount >= 8) && (
           (normCenterY > calibrationProfile.screenBottomPitch) ||
-          (faceTopSkin / Math.max(1, faceBottomSkin) < 0.35)
+          (eyeToForeheadRatio < 0.88)
         );
 
         isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 10) && (
@@ -901,16 +905,16 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           (faceYawRatio > calibrationProfile.maxYaw)
         );
       } else {
-        // Fallback default thresholds
-        isLookingDownAtLap = facePixelCount >= 10 && (
-          (faceTopSkin / Math.max(1, faceBottomSkin) < 0.38) ||
-          (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.35 && !isNightVision)
+        // High-sensitivity ocular & shadow-based gaze analysis
+        isLookingDownAtLap = facePixelCount >= 8 && (
+          (eyeToForeheadRatio < 0.86) ||
+          (faceTopSkin / Math.max(1, faceBottomSkin) < 0.42)
         );
-        isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 12) && (faceYawRatio > 1.50 || faceYawRatio < 0.62);
+        isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 10) && (faceYawRatio > 1.48 || faceYawRatio < 0.65);
       }
 
       const isPupilsShiftedAway = (
-        eyeLeftMinLum < 68 && eyeRightMinLum < 68 && (
+        eyeLeftMinLum < 75 && eyeRightMinLum < 75 && (
           (eyeLeftPupilX > 0 && eyeLeftPupilX < w * 0.32 && eyeRightPupilX > 0 && eyeRightPupilX < w * 0.58) ||
           (eyeLeftPupilX > 0 && eyeLeftPupilX > w * 0.40 && eyeRightPupilX > 0 && eyeRightPupilX > w * 0.68)
         )
@@ -958,200 +962,6 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     }
   }, [triggerViolation]);
 
-  // Deterministic Smartphone Hardware & Photo-Shooting Pose Detector (Runs at 30 FPS on Canvas)
-  const scanForHandheldMobileDevice = useCallback((
-    video: HTMLVideoElement,
-    workCanvas: HTMLCanvasElement,
-    vWidth: number,
-    vHeight: number
-  ): { detected: boolean; confidence: number; label: string; bbox: [number, number, number, number] } | null => {
-    const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-
-    const w = 160;
-    const h = 120;
-    workCanvas.width = w;
-    workCanvas.height = h;
-    ctx.drawImage(video, 0, 0, w, h);
-
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-
-    const getLum = (x: number, y: number) => {
-      if (x < 0 || x >= w || y < 0 || y >= h) return 0;
-      const idx = (y * w + x) * 4;
-      return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-    };
-
-    const isSkin = (x: number, y: number) => {
-      if (x < 0 || x >= w || y < 0 || y >= h) return false;
-      const idx = (y * w + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      return (r > 60 && g > 35 && b > 20 && r > g && r > b && (r - g) > 10);
-    };
-
-    // 1. Triple & Dual Lens Camera Island Detector (Supports Vertical, Corner & Tilted Phone Angles)
-    interface DarkAperture {
-      x: number;
-      y: number;
-      lum: number;
-      surroundLum: number;
-    }
-    const apertures: DarkAperture[] = [];
-
-    // Comprehensive scan across full camera view including corners and edges
-    for (let y = Math.floor(h * 0.08); y < Math.floor(h * 0.98); y += 2) {
-      for (let x = Math.floor(w * 0.04); x < Math.floor(w * 0.98); x += 2) {
-        const centerLum = getLum(x, y);
-        if (centerLum > 68) continue;
-
-        const r = 4;
-        const leftLum = getLum(x - r, y);
-        const rightLum = getLum(x + r, y);
-        const topLum = getLum(x, y - r);
-        const botLum = getLum(x, y + r);
-        const avgSurround = (leftLum + rightLum + topLum + botLum) / 4;
-        const minSurround = Math.min(leftLum, rightLum, topLum, botLum);
-
-        if (avgSurround - centerLum >= 18 && minSurround - centerLum >= 10) {
-          const surroundIsSkin = isSkin(x - r, y) && isSkin(x + r, y);
-          if (!surroundIsSkin) {
-            const exists = apertures.some(a => Math.hypot(a.x - x, a.y - y) < 5);
-            if (!exists) {
-              apertures.push({ x, y, lum: centerLum, surroundLum: avgSurround });
-            }
-          }
-        }
-      }
-    }
-
-    // Check for camera lens alignment (vertical or tilted up to 45 degrees)
-    for (let i = 0; i < apertures.length; i++) {
-      for (let j = 0; j < apertures.length; j++) {
-        if (i === j) continue;
-        const a1 = apertures[i];
-        const a2 = apertures[j];
-        if (a2.y <= a1.y) continue;
-
-        const dist12 = Math.hypot(a1.x - a2.x, a2.y - a1.y);
-        const dy12 = a2.y - a1.y;
-        const dx12 = Math.abs(a1.x - a2.x);
-
-        // Lens pair spacing between 6px and 34px, tilt angle up to 45 deg
-        if (dist12 >= 6 && dist12 <= 34 && dy12 >= 3 && dx12 <= dy12 * 1.1) {
-          // Look for 3rd lens (triple camera bump)
-          for (let k = 0; k < apertures.length; k++) {
-            if (k === i || k === j) continue;
-            const a3 = apertures[k];
-            if (a3.y <= a2.y) continue;
-
-            const dist23 = Math.hypot(a2.x - a3.x, a3.y - a2.y);
-            const dy23 = a3.y - a2.y;
-            const dx23 = Math.abs(a2.x - a3.x);
-
-            if (dist23 >= 6 && dist23 <= 34 && dy23 >= 3 && dx23 <= dy23 * 1.1) {
-              const ratio = dist12 / dist23;
-              if (ratio >= 0.50 && ratio <= 1.9) {
-                const phoneW = Math.max(38, Math.round(dist12 * 2.8));
-                const phoneH = Math.max(76, Math.round(phoneW * 2.0));
-                const scaleX = vWidth / w;
-                const scaleY = vHeight / h;
-
-                const minX = Math.min(a1.x, a2.x, a3.x);
-                const minY = Math.min(a1.y, a2.y, a3.y);
-                const boxX = Math.max(0, Math.round((minX - phoneW * 0.4) * scaleX));
-                const boxY = Math.max(0, Math.round((minY - 12) * scaleY));
-                const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
-                const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
-
-                return {
-                  detected: true,
-                  confidence: 0.96,
-                  label: 'MOBILE PHONE (TRIPLE CAMERA SENSOR)',
-                  bbox: [boxX, boxY, boxW, boxH]
-                };
-              }
-            }
-          }
-        }
-      }
-    }
-
-
-    // 2. Hand-Held Rectangular Phone Slab Occluding Lower Face / Neck or in Corner
-    let bestSlab: { x: number; y: number; w: number; h: number; score: number } | null = null;
-    for (let boxH = 44; boxH <= 86; boxH += 7) {
-      const boxW = Math.round(boxH / 2.0);
-      for (let by = Math.floor(h * 0.18); by <= h - boxH - 2; by += 5) {
-        for (let bx = Math.floor(w * 0.08); bx <= w - boxW - Math.floor(w * 0.06); bx += 5) {
-          let nonSkinCount = 0;
-          let colorVariation = 0;
-          let firstR = -1, firstG = -1, firstB = -1;
-          let fingerTouches = 0;
-          let sampleTotal = 0;
-
-          for (let py = by; py < by + boxH; py += 3) {
-            for (let px = bx; px < bx + boxW; px += 3) {
-              sampleTotal++;
-              const idx = (py * w + px) * 4;
-              const r = data[idx];
-              const g = data[idx + 1];
-              const b = data[idx + 2];
-              const isSkinPix = (r > 60 && g > 35 && b > 20 && r > g && r > b && (r - g) > 10);
-
-              if (!isSkinPix) {
-                nonSkinCount++;
-                if (firstR === -1) {
-                  firstR = r; firstG = g; firstB = b;
-                } else {
-                  colorVariation += Math.abs(r - firstR) + Math.abs(g - firstG) + Math.abs(b - firstB);
-                }
-              }
-            }
-          }
-
-          // Check if fingers are holding the edges of the vertical slab
-          for (let py = by + Math.floor(boxH * 0.35); py < by + boxH; py += 3) {
-            if (isSkin(bx - 3, py) || isSkin(bx + boxW + 2, py)) fingerTouches++;
-          }
-          for (let px = bx; px < bx + boxW; px += 3) {
-            if (isSkin(px, by + boxH + 3)) fingerTouches++;
-          }
-
-          const nonSkinRatio = nonSkinCount / Math.max(1, sampleTotal);
-          const avgDev = nonSkinCount > 1 ? colorVariation / nonSkinCount : 999;
-
-          if (nonSkinRatio >= 0.78 && avgDev < 56 && fingerTouches >= 2) {
-            const score = (nonSkinRatio * 100) - (avgDev * 0.4) + (fingerTouches * 2.5);
-            if (!bestSlab || score > bestSlab.score) {
-              bestSlab = { x: bx, y: by, w: boxW, h: boxH, score };
-            }
-          }
-        }
-      }
-    }
-
-    if (bestSlab && bestSlab.score >= 68) {
-      const scaleX = vWidth / w;
-      const scaleY = vHeight / h;
-      return {
-        detected: true,
-        confidence: 0.93,
-        label: 'MOBILE PHONE (PHOTO CAPTURE STANCE)',
-        bbox: [
-          Math.round(bestSlab.x * scaleX),
-          Math.round(bestSlab.y * scaleY),
-          Math.round(bestSlab.w * scaleX),
-          Math.round(bestSlab.h * scaleY)
-        ]
-      };
-    }
-
-    return null;
-  }, []);
-
   // Main Detection Loop (Scans every 500ms)
   useEffect(() => {
     if (!isActive || !hasPermission) return;
@@ -1174,22 +984,32 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         let gadgetConfidence = 0;
         let gadgetName = 'MOBILE PHONE';
 
-        // Step A: Periodic Neural AI Verification using fine-tuned YOLOv8 (trained on RTX 3050 GPU)
+        // Step A: GPU-Accelerated Neural AI Verification on RTX 3050 (Detects Phones, Handhelds, and Gaze)
         const nowMs = Date.now();
 
-        if (nowMs - lastBackendVerificationRef.current > 1800 && !isVerifyingWithAiRef.current) {
+        if (nowMs - lastBackendVerificationRef.current > 1200 && !isVerifyingWithAiRef.current) {
           lastBackendVerificationRef.current = nowMs;
           isVerifyingWithAiRef.current = true;
           try {
-            const frameSnap = canvas.toDataURL('image/jpeg', 0.60);
+            const frameSnap = canvas.toDataURL('image/jpeg', 0.65);
             verifyProctorFrame({ frame_base64: frameSnap }).then((res) => {
-              if (res && res.detected && res.confidence >= 0.38) {
+              if (res && res.detected && res.confidence >= 0.30) {
                 latestAiDetectionRef.current = {
                   bbox: res.bbox && res.bbox.length === 4 ? res.bbox : [vWidth * 0.45, vHeight * 0.45, vWidth * 0.4, vHeight * 0.5],
-                  label: res.label || 'MOBILE PHONE (RTX-TRAINED AI CONFIRMED)',
+                  label: res.label || 'PROHIBITED GADGET / PHONE DETECTED',
                   confidence: res.confidence,
                   timestamp: Date.now()
                 };
+              }
+              // Gaze telemetry from neural verification
+              if (res && res.gaze) {
+                if (res.gaze.status === 'downward_lap') {
+                  setGazeStatus('downward_lap');
+                } else if (res.gaze.status === 'away') {
+                  setGazeStatus('away');
+                } else if (res.gaze.status === 'center' && gazeStatus !== 'center') {
+                  setGazeStatus('center');
+                }
               }
             }).catch(() => {}).finally(() => {
               isVerifyingWithAiRef.current = false;
@@ -1428,9 +1248,8 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
           // 4. Trigger Gadget Violations with Multi-frame Consensus (Debounce)
           if (rawGadgetDetected) {
-            consecutivePhoneHitsRef.current++;
-            // Require 3 consecutive frames with high confidence (~1.5s) to prevent any instantaneous glitch
-            const requiredFrames = gadgetConfidence >= 0.75 ? 3 : 4;
+            consecutivePhoneHitsRef.current = Math.min(5, consecutivePhoneHitsRef.current + 1);
+            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
             if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
@@ -1442,8 +1261,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
               consecutivePhoneHitsRef.current = 0; // Reset counter so strikes don't spam!
             }
           } else {
-            consecutivePhoneHitsRef.current = 0;
-            setPhoneDetectedActive(false);
+            consecutivePhoneHitsRef.current = Math.max(0, consecutivePhoneHitsRef.current - 1);
+            if (consecutivePhoneHitsRef.current === 0) {
+              setPhoneDetectedActive(false);
+            }
           }
 
 
@@ -1516,20 +1337,23 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           }
 
           if (rawGadgetDetected) {
-            consecutivePhoneHitsRef.current++;
-            if (consecutivePhoneHitsRef.current >= 3) {
+            consecutivePhoneHitsRef.current = Math.min(5, consecutivePhoneHitsRef.current + 1);
+            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
+            if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
               triggerViolation(
                 'mobile_phone',
-                `Prohibited Gadget Detected: ${gadgetName} identified by hardware camera sensor (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
+                `Prohibited Gadget Detected: ${gadgetName} identified by AI Vision (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
                 gadgetConfidence
               );
               consecutivePhoneHitsRef.current = 0;
             }
           } else {
-            consecutivePhoneHitsRef.current = 0;
-            setPhoneDetectedActive(false);
+            consecutivePhoneHitsRef.current = Math.max(0, consecutivePhoneHitsRef.current - 1);
+            if (consecutivePhoneHitsRef.current === 0) {
+              setPhoneDetectedActive(false);
+            }
           }
 
 

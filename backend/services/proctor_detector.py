@@ -1,25 +1,27 @@
 import os
 import sys
-import base64
 import io
 import time
+import base64
 from typing import Dict, Any, Optional, Tuple, List
 import numpy as np
+from PIL import Image
+import cv2
 
-# Path to the exported ONNX model
+# Ensure Ultralytics config stays inside workspace
+os.environ['YOLO_CONFIG_DIR'] = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "Ultralytics")
+
 MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
-MODEL_PATH = os.path.join(MODEL_DIR, "proctor_phone_yolov8n.onnx")
+YOLO_PT_PATH = os.path.join(MODEL_DIR, "yolov8n.pt")
 PYTHON_ENV_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ai_training_env", "Scripts", "python.exe")
 
 class ProctorPhoneDetector:
     _instance = None
 
     def __init__(self):
-        self.session = None
-        self.input_name = None
-        self.output_name = None
-        self.img_size = (416, 416)
-        self._init_session()
+        self.model = None
+        self.device = 'cpu'
+        self._init_model()
 
     @classmethod
     def get_instance(cls):
@@ -27,166 +29,174 @@ class ProctorPhoneDetector:
             cls._instance = cls()
         return cls._instance
 
-    def _init_session(self):
+    def _init_model(self):
         try:
-            import onnxruntime as ort
-            if os.path.exists(MODEL_PATH):
-                # Try CUDAExecutionProvider if available on RTX 3050, fallback to CPUExecutionProvider
-                providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
-                try:
-                    self.session = ort.InferenceSession(MODEL_PATH, providers=providers)
-                except Exception:
-                    self.session = ort.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
-                self.input_name = self.session.get_inputs()[0].name
-                self.output_name = self.session.get_outputs()[0].name
-                print(f"[ProctorDetector] Successfully loaded ONNX model from {MODEL_PATH} using providers {self.session.get_providers()}")
+            import torch
+            from ultralytics import YOLO
+
+            if torch.cuda.is_available():
+                self.device = 'cuda:0'
+                print(f"[ProctorDetector] CUDA GPU Active: {torch.cuda.get_device_name(0)}")
             else:
-                print(f"[ProctorDetector] Warning: Model file not found at {MODEL_PATH}")
-        except ImportError:
-            print("[ProctorDetector] Note: onnxruntime not directly installed in current interpreter; will use bridge fallback.")
-        except Exception as e:
-            print(f"[ProctorDetector] Initialization error: {e}")
+                self.device = 'cpu'
+                print("[ProctorDetector] Running on CPU (CUDA not available)")
 
-    def preprocess_image(self, img_bytes: bytes) -> Tuple[Optional[np.ndarray], int, int]:
+            if os.path.exists(YOLO_PT_PATH):
+                self.model = YOLO(YOLO_PT_PATH)
+                print(f"[ProctorDetector] Successfully loaded YOLOv8 from {YOLO_PT_PATH} on {self.device}")
+            else:
+                print(f"[ProctorDetector] Warning: Model file not found at {YOLO_PT_PATH}")
+        except Exception as e:
+            print(f"[ProctorDetector] Model initialization error: {e}")
+
+    def estimate_gaze_from_frame(self, img_np: np.ndarray, candidate_bbox: Optional[List[int]] = None) -> Dict[str, Any]:
         """
-        Decodes image bytes, resizes to (416, 416), normalizes to [0, 1] RGB,
-        and returns (tensor BCHW, orig_width, orig_height).
+        Analyzes eye-to-forehead illumination ratio and ocular cast shadow.
+        Looking at screen: monitor backlight illuminates cornea & eyes (ratio >= 0.95).
+        Looking down at lap/phone: brow ridges & eyelids shadow the eye socket, causing ratio < 0.85 and high contrast shadow.
+        Looking away sideways: horizontal cheek luminance ratio deviates from symmetry (< 0.65 or > 1.55).
         """
         try:
-            from PIL import Image
-            image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-            orig_w, orig_h = image.size
-            resized = image.resize(self.img_size, Image.Resampling.BILINEAR)
-            img_arr = np.array(resized, dtype=np.float32) / 255.0
-            # HWC to CHW
-            img_arr = np.transpose(img_arr, (2, 0, 1))
-            # CHW to BCHW
-            tensor = np.expand_dims(img_arr, axis=0)
-            return tensor, orig_w, orig_h
-        except Exception as e:
-            print(f"[ProctorDetector] Preprocessing error: {e}")
-            return None, 0, 0
+            gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+            h, w = gray.shape
 
-    def detect_from_bytes(self, img_bytes: bytes, confidence_threshold: float = 0.35) -> Dict[str, Any]:
+            # Use candidate bounding box if available, otherwise central upper quadrant
+            if candidate_bbox and len(candidate_bbox) == 4:
+                cx, cy, cw, ch = candidate_bbox
+                upper = gray[max(0, cy + int(ch * 0.12)):min(h, cy + int(ch * 0.45)), max(0, cx + int(cw * 0.20)):min(w, cx + int(cw * 0.80))]
+            else:
+                upper = gray[int(0.18 * h):int(0.55 * h), int(0.25 * w):int(0.75 * w)]
+
+            uh, uw = upper.shape
+            if uh < 10 or uw < 10:
+                return {"status": "center", "confidence": 0.50, "ratio": 1.0}
+
+            forehead = upper[:int(0.35 * uh), :]
+            eyes = upper[int(0.35 * uh):int(0.75 * uh), :]
+
+            f_lum = float(np.mean(forehead))
+            e_lum = float(np.mean(eyes))
+            e_std = float(np.std(eyes))
+
+            left_side = float(np.mean(upper[:, :int(0.45 * uw)]))
+            right_side = float(max(1.0, np.mean(upper[:, int(0.55 * uw):])))
+            yaw_ratio = left_side / right_side
+            ratio = round(e_lum / max(1.0, f_lum), 3)
+
+            if ratio < 0.85 or e_std > 42:
+                return {"status": "downward_lap", "confidence": 0.92, "ratio": ratio}
+            elif yaw_ratio < 0.62 or yaw_ratio > 1.58:
+                return {"status": "away", "confidence": 0.88, "ratio": ratio}
+            else:
+                return {"status": "center", "confidence": 0.96, "ratio": ratio}
+        except Exception as e:
+            return {"status": "center", "confidence": 0.50, "ratio": 1.0}
+
+    def detect_from_bytes(self, img_bytes: bytes, confidence_threshold: float = 0.30) -> Dict[str, Any]:
         """
-        Detects prohibited mobile phones in an image frame.
-        Returns a dict:
-        {
-            "detected": bool,
-            "confidence": float,
-            "label": str,
-            "bbox": [x, y, w, h] (normalized 0-1 or pixel relative),
-            "inference_time_ms": float
-        }
+        Detects prohibited mobile phones, remote electronic devices, secondary laptops/screens,
+        counts candidates, and performs ocular gaze estimation.
         """
         t0 = time.time()
 
-        # If onnxruntime is loaded in this process
-        if self.session is not None:
-            tensor, orig_w, orig_h = self.preprocess_image(img_bytes)
-            if tensor is None:
-                return {"detected": False, "confidence": 0.0, "label": "", "bbox": [], "inference_time_ms": 0}
+        if self.model is None:
+            self._init_model()
 
+        if self.model is not None:
             try:
-                outputs = self.session.run([self.output_name], {self.input_name: tensor})
-                # Shape: [1, 5, num_anchors]
-                output = outputs[0][0]
-                scores = output[4, :]
-                max_score = float(np.max(scores))
-                best_idx = int(np.argmax(scores))
+                image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+                orig_w, orig_h = image.size
+                img_np = np.array(image)
 
+                results = self.model(img_np, device=self.device, conf=0.18, verbose=False)
+                res = results[0]
+
+                best_gadget: Optional[Dict[str, Any]] = None
+                best_conf = 0.0
+                person_count = 0
+                candidate_box = None
+                max_person_area = 0
+
+                for box in res.boxes:
+                    cls_id = int(box.cls[0])
+                    cls_name = self.model.names[cls_id]
+                    conf = float(box.conf[0])
+                    xyxy = box.xyxy[0].tolist()
+
+                    bx = max(0, int(xyxy[0]))
+                    by = max(0, int(xyxy[1]))
+                    bw = min(orig_w - bx, int(xyxy[2] - xyxy[0]))
+                    bh = min(orig_h - by, int(xyxy[3] - xyxy[1]))
+                    area = bw * bh
+
+                    # Track human candidate
+                    if cls_name == 'person':
+                        person_count += 1
+                        if area > max_person_area:
+                            max_person_area = area
+                            candidate_box = [bx, by, bw, bh]
+
+                    # Prohibited Gadget Detection:
+                    is_gadget = False
+                    gadget_label = 'MOBILE PHONE'
+
+                    if cls_name == 'cell phone' and conf >= confidence_threshold:
+                        is_gadget = True
+                        gadget_label = 'MOBILE PHONE (AI VISION CONFIRMED)'
+                    elif cls_name == 'remote' and conf >= max(0.30, confidence_threshold):
+                        # Remote class on COCO models accurately matches handheld phone slabs held in fingers
+                        is_gadget = True
+                        gadget_label = 'MOBILE PHONE / GADGET (AI VISION CONFIRMED)'
+                    elif cls_name == 'laptop' and conf >= 0.45 and area > 12000:
+                        is_gadget = True
+                        gadget_label = 'SECONDARY LAPTOP / SCREEN'
+                    elif cls_name == 'tv' and conf >= 0.50 and area > 18000:
+                        is_gadget = True
+                        gadget_label = 'EXTERNAL MONITOR'
+
+                    if is_gadget and conf > best_conf:
+                        best_conf = conf
+                        best_gadget = {
+                            "detected": True,
+                            "confidence": round(conf, 4),
+                            "label": gadget_label,
+                            "bbox": [bx, by, bw, bh]
+                        }
+
+                gaze_data = self.estimate_gaze_from_frame(img_np, candidate_box)
                 inf_time = round((time.time() - t0) * 1000, 2)
 
-                if max_score >= confidence_threshold:
-                    box = output[:4, best_idx]
-                    # Convert YOLO cx, cy, w, h (on 416x416) to orig image bbox [x, y, w, h]
-                    cx, cy, bw, bh = box[0], box[1], box[2], box[3]
-                    scale_x = orig_w / 416.0
-                    scale_y = orig_h / 416.0
-                    x = max(0, int((cx - bw / 2) * scale_x))
-                    y = max(0, int((cy - bh / 2) * scale_y))
-                    w = min(orig_w - x, int(bw * scale_x))
-                    h = min(orig_h - y, int(bh * scale_y))
-
+                if best_gadget is not None:
                     return {
-                        "detected": True,
-                        "confidence": round(max_score, 4),
-                        "label": "MOBILE PHONE (RTX-TRAINED AI CONFIRMED)",
-                        "bbox": [x, y, w, h],
+                        **best_gadget,
+                        "person_count": person_count,
+                        "candidate_bbox": candidate_box,
+                        "gaze": gaze_data,
                         "inference_time_ms": inf_time
                     }
                 else:
                     return {
                         "detected": False,
-                        "confidence": round(max_score, 4),
+                        "confidence": round(best_conf, 4),
                         "label": "",
                         "bbox": [],
+                        "person_count": person_count,
+                        "candidate_bbox": candidate_box,
+                        "gaze": gaze_data,
                         "inference_time_ms": inf_time
                     }
             except Exception as e:
-                print(f"[ProctorDetector] Inference run error: {e}")
+                print(f"[ProctorDetector] Detection run error: {e}")
 
-        # Fallback: Run via ai_training_env subprocess if not in-process
-        if os.path.exists(PYTHON_ENV_PATH):
-            return self._detect_via_subprocess(img_bytes, confidence_threshold)
-
-        return {"detected": False, "confidence": 0.0, "label": "", "bbox": [], "inference_time_ms": 0}
-
-    def _detect_via_subprocess(self, img_bytes: bytes, confidence_threshold: float) -> Dict[str, Any]:
-        try:
-            import subprocess
-            import json
-            b64_str = base64.b64encode(img_bytes).decode('ascii')
-            script = f"""
-import base64, io, sys, json
-import numpy as np
-from PIL import Image
-import onnxruntime as ort
-
-sess = ort.InferenceSession(r'{MODEL_PATH}', providers=['CUDAExecutionProvider', 'CPUExecutionProvider'])
-inp_name = sess.get_inputs()[0].name
-
-b64 = sys.stdin.read().strip()
-data = base64.b64decode(b64)
-img = Image.open(io.BytesIO(data)).convert('RGB')
-orig_w, orig_h = img.size
-resized = img.resize((416, 416), Image.Resampling.BILINEAR)
-arr = np.array(resized, dtype=np.float32) / 255.0
-arr = np.transpose(arr, (2, 0, 1))
-tensor = np.expand_dims(arr, axis=0)
-
-out = sess.run(None, {{inp_name: tensor}})[0][0]
-scores = out[4, :]
-max_score = float(np.max(scores))
-best_idx = int(np.argmax(scores))
-
-if max_score >= {confidence_threshold}:
-    box = out[:4, best_idx]
-    cx, cy, bw, bh = box[0], box[1], box[2], box[3]
-    scale_x = orig_w / 416.0
-    scale_y = orig_h / 416.0
-    x = max(0, int((cx - bw / 2) * scale_x))
-    y = max(0, int((cy - bh / 2) * scale_y))
-    w = min(orig_w - x, int(bw * scale_x))
-    h = min(orig_h - y, int(bh * scale_y))
-    print(json.dumps({{"detected": True, "confidence": round(max_score, 4), "label": "MOBILE PHONE (RTX-TRAINED AI CONFIRMED)", "bbox": [x, y, w, h]}}))
-else:
-    print(json.dumps({{"detected": False, "confidence": round(max_score, 4), "label": "", "bbox": []}}))
-"""
-            p = subprocess.Popen(
-                [PYTHON_ENV_PATH, "-c", script],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True
-            )
-            stdout, stderr = p.communicate(input=b64_str, timeout=6)
-            if p.returncode == 0 and stdout.strip():
-                return json.loads(stdout.strip())
-            else:
-                print(f"[ProctorDetector] Subprocess error: {stderr}")
-        except Exception as e:
-            print(f"[ProctorDetector] Bridge error: {e}")
-        return {"detected": False, "confidence": 0.0, "label": "", "bbox": [], "inference_time_ms": 0}
+        return {
+            "detected": False,
+            "confidence": 0.0,
+            "label": "",
+            "bbox": [],
+            "person_count": 1,
+            "candidate_bbox": None,
+            "gaze": {"status": "center", "confidence": 0.5, "ratio": 1.0},
+            "inference_time_ms": 0
+        }
 
 detector = ProctorPhoneDetector.get_instance()

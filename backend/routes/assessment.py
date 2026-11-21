@@ -893,7 +893,7 @@ def verify_proctor_frame(req: ProctorVerifyFrameRequest):
             raw_b64 = raw_b64.split(",", 1)[1]
         
         img_bytes = base64.b64decode(raw_b64)
-        result = detector.detect_from_bytes(img_bytes, confidence_threshold=0.35)
+        result = detector.detect_from_bytes(img_bytes, confidence_threshold=0.30)
         return result
     except Exception as e:
         print("[ProctorVerifyFrame] Error:", e)
