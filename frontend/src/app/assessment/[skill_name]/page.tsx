@@ -9,12 +9,17 @@ import {
   Target, ArrowLeft, CheckCircle2, XCircle, Code, Loader2, Brain, 
   ShieldAlert, ShieldCheck, Flag, Terminal, EyeOff, Timer, Info, X,
   Check, ArrowRight, AlertTriangle, FileText, Lock, AlertCircle, RefreshCw,
-  Camera, CameraOff, Video, VideoOff
+  Camera, CameraOff, Video, VideoOff, Cpu
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
 import { ProctoringMonitor, ProctoringViolation, CategoryStrikeStats } from '@/components/proctoring/ProctoringMonitor';
+import { 
+  getOrLoadProctoringModel, 
+  subscribeModelProgress, 
+  isProctoringModelReady 
+} from '@/lib/proctoringModelLoader';
 
 export default function AssessmentPage({ params }: { params: Promise<{ skill_name: string }> }) {
   const router = useRouter();
@@ -39,6 +44,12 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
   const [webcamError, setWebcamError] = useState<string | null>(null);
   const preCheckVideoRef = useRef<HTMLVideoElement>(null);
   const preCheckStreamRef = useRef<MediaStream | null>(null);
+
+  // AI Vision Neural Engine Pre-Check Gate State
+  const [aiModelStatus, setAiModelStatus] = useState<'loading' | 'ready' | 'error'>(
+    typeof window !== 'undefined' && isProctoringModelReady() ? 'ready' : 'loading'
+  );
+  const [aiModelMessage, setAiModelMessage] = useState<string>('Initializing AI Vision Neural Network...');
 
   // In-Assessment Real-time Camera Watchdog State
   const [isCameraActive, setIsCameraActive] = useState(true);
@@ -265,6 +276,32 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
     };
   }, [hasAcceptedRules, initializePreCheckCamera]);
 
+  // Pre-warm AI Vision Object & Gaze Neural Network during candidate pre-check
+  useEffect(() => {
+    if (hasAcceptedRules) return;
+
+    const unsubscribe = subscribeModelProgress((prog) => {
+      if (prog.status === 'ready') {
+        setAiModelStatus('ready');
+        setAiModelMessage('AI Vision Neural Engine: Ready & Armed');
+      } else if (prog.status === 'error') {
+        setAiModelStatus('error');
+        setAiModelMessage(prog.message || 'AI Vision neural weights offline (Hardware CV Sensor Active)');
+      } else if (prog.status === 'loading') {
+        setAiModelStatus('loading');
+        setAiModelMessage(prog.message);
+      }
+    });
+
+    getOrLoadProctoringModel().catch(err => {
+      console.warn('[PreCheck] Pre-warming proctoring neural net note:', err);
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [hasAcceptedRules]);
+
   // Question countdown timer (Active only after rules accepted & camera active)
   useEffect(() => {
     if (!hasAcceptedRules || !isCameraActive || timeLeft <= 0 || isSubmitting || !!feedback || !question || isFinished || loading) return;
@@ -375,6 +412,10 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
     if (!acknowledgedPolicy || !workspaceSweepConfirmed) return;
     if (webcamStatus !== 'active') {
       alert("Webcam must be turned on to begin this assessment.");
+      return;
+    }
+    if (aiModelStatus === 'loading') {
+      alert("AI Vision Neural Net is initializing. Please wait a moment for the model weights to complete downloading.");
       return;
     }
     // Release pre-check video stream so ProctoringMonitor can cleanly bind camera
@@ -723,6 +764,51 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </div>
           </div>
 
+          {/* AI Vision Neural Network & Hardware Guard Status Indicator */}
+          <div className="bg-stone-50 border border-stone-200/90 rounded-xl p-3 mb-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className={`p-2 rounded-lg shrink-0 ${
+                aiModelStatus === 'ready'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : aiModelStatus === 'loading'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-stone-200 text-stone-700'
+              }`}>
+                {aiModelStatus === 'loading' ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-amber-700" />
+                ) : (
+                  <Cpu className="w-4 h-4" />
+                )}
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-stone-900">AI Vision &amp; Hardware Sensor</span>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                    aiModelStatus === 'ready'
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300/60'
+                      : aiModelStatus === 'loading'
+                      ? 'bg-amber-100 text-amber-800 border border-amber-300/60 animate-pulse'
+                      : 'bg-stone-100 text-stone-600 border border-stone-300'
+                  }`}>
+                    {aiModelStatus === 'ready' ? 'Ready & Armed' : aiModelStatus === 'loading' ? 'Initializing...' : 'Fallback Hardware CV'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-stone-500 mt-0.5 leading-snug">
+                  {aiModelMessage}
+                </p>
+              </div>
+            </div>
+            {aiModelStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => getOrLoadProctoringModel()}
+                className="px-2.5 py-1 text-[11px] font-semibold bg-stone-200 hover:bg-stone-300 text-stone-800 rounded-md transition-colors cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+
           {/* Student Declaration & Workspace Sweep Checklist */}
           <div className="space-y-3 mb-6">
             <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-3.5">
@@ -764,13 +850,18 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </Link>
             <button
               onClick={handleStartAssessment}
-              disabled={!acknowledgedPolicy || !workspaceSweepConfirmed || webcamStatus !== 'active'}
+              disabled={!acknowledgedPolicy || !workspaceSweepConfirmed || webcamStatus !== 'active' || aiModelStatus === 'loading'}
               className="w-full sm:w-auto px-6 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
             >
               {webcamStatus !== 'active' ? (
                 <>
                   <Lock className="w-3.5 h-3.5" />
                   <span>Webcam Required to Begin Assessment</span>
+                </>
+              ) : aiModelStatus === 'loading' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Initializing AI Vision Neural Guard...</span>
                 </>
               ) : !acknowledgedPolicy || !workspaceSweepConfirmed ? (
                 <>

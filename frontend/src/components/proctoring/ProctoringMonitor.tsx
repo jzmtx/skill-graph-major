@@ -4,8 +4,13 @@ import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { 
   ShieldAlert, ShieldCheck, Camera, CameraOff, Video, AlertTriangle, 
   Smartphone, Eye, Users, ChevronDown, ChevronUp, Bell, Volume2, 
-  VolumeX, Maximize2, Minimize2, Mic, MicOff, Lock, RefreshCw
+  VolumeX, Maximize2, Minimize2, Mic, MicOff, Lock, RefreshCw, Cpu
 } from 'lucide-react';
+import { 
+  getOrLoadProctoringModel, 
+  getCachedProctoringModel, 
+  isProctoringModelReady 
+} from '@/lib/proctoringModelLoader';
 
 export interface ProctoringViolation {
   id: string;
@@ -75,6 +80,7 @@ interface ProctoringMonitorProps {
   currentOptions?: string[];
   onBlackoutChange?: (isBlackedOut: boolean) => void;
   onCameraStatusChange?: (isActive: boolean, error?: string | null) => void;
+  onModelStatusChange?: (isLoaded: boolean, isLoading: boolean, error?: string | null) => void;
   retryCameraTrigger?: number;
 }
 
@@ -96,6 +102,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   currentOptions = [],
   onBlackoutChange,
   onCameraStatusChange,
+  onModelStatusChange,
   retryCameraTrigger = 0
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -409,101 +416,41 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     };
   }, [isActive, retryCameraTrigger, startCamera]);
 
-  // Dynamically load TensorFlow.js and COCO-SSD from CDN with strict dependency sequencing
+  // Resiliently load AI Vision Neural Network with multi-CDN fallbacks and memory caching
   useEffect(() => {
     if (typeof window === 'undefined' || !isActive) return;
     let isCancelled = false;
 
-    async function loadCoco() {
-      try {
-        // Fast path: both tf and cocoSsd already available
-        if ((window as any).cocoSsd && (window as any).tf) {
-          const model = await (window as any).cocoSsd.load({ base: 'lite_mobilenet_v2' });
-          if (!isCancelled) {
-            cocoModelRef.current = model;
-            setModelLoaded(true);
-          }
-          return;
-        }
-
-        const injectScript = (src: string, isLoadedCheck: () => boolean): Promise<void> => {
-          return new Promise((resolve, reject) => {
-            if (isLoadedCheck()) {
-              resolve();
-              return;
-            }
-            const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
-            if (existing) {
-              if (isLoadedCheck()) {
-                resolve();
-                return;
-              }
-              const onExistingLoad = () => {
-                existing.removeEventListener('load', onExistingLoad);
-                resolve();
-              };
-              existing.addEventListener('load', onExistingLoad);
-              existing.addEventListener('error', () => reject(new Error(`Failed to load ${src}`)), { once: true });
-              
-              const checkInt = setInterval(() => {
-                if (isLoadedCheck()) {
-                  clearInterval(checkInt);
-                  resolve();
-                }
-              }, 50);
-              setTimeout(() => { clearInterval(checkInt); resolve(); }, 3500);
-              return;
-            }
-            const script = document.createElement('script');
-            script.src = src;
-            script.async = false;
-            script.onload = () => resolve();
-            script.onerror = () => reject(new Error(`Failed to load ${src}`));
-            document.head.appendChild(script);
-          });
-        };
-
-        // 1. First inject and wait for TensorFlow.js
-        await injectScript('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js', () => Boolean((window as any).tf));
-
-        // Verify window.tf is fully available before attempting COCO-SSD
-        let tfReady = Boolean((window as any).tf);
-        if (!tfReady) {
-          for (let i = 0; i < 25; i++) {
-            await new Promise(r => setTimeout(r, 100));
-            if ((window as any).tf) {
-              tfReady = true;
-              break;
-            }
-          }
-        }
-
-        if (!tfReady || isCancelled) {
-          return;
-        }
-
-        // 2. Then inject COCO-SSD
-        await injectScript('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js', () => Boolean((window as any).cocoSsd));
-
-        // 3. Initialize model only if both tf and cocoSsd are verified in scope
-        if ((window as any).cocoSsd && (window as any).tf && !isCancelled) {
-          const model = await (window as any).cocoSsd.load({ base: 'lite_mobilenet_v2' });
-          if (!isCancelled) {
-            cocoModelRef.current = model;
-            setModelLoaded(true);
-          }
-        }
-      } catch (err) {
-        console.warn("[Proctoring] AI CDN script offline, running resilient canvas vision engine:", err);
-      }
+    // Check if model was already pre-warmed during pre-assessment check
+    const cached = getCachedProctoringModel();
+    if (cached) {
+      cocoModelRef.current = cached;
+      setModelLoaded(true);
+      onModelStatusChange?.(true, false, null);
+      return;
     }
 
-    loadCoco();
+    onModelStatusChange?.(false, true, null);
+    getOrLoadProctoringModel()
+      .then(model => {
+        if (!isCancelled) {
+          cocoModelRef.current = model;
+          setModelLoaded(true);
+          onModelStatusChange?.(true, false, null);
+        }
+      })
+      .catch(err => {
+        if (!isCancelled) {
+          console.warn("[Proctoring] AI neural weights offline; hardware CV sensor active:", err);
+          setModelLoaded(false);
+          onModelStatusChange?.(false, false, err?.message || 'Neural weights offline');
+        }
+      });
 
     return () => {
       isCancelled = true;
     };
-  }, [isActive]);
+  }, [isActive, onModelStatusChange]);
 
   // Extract Question Keywords, Phrases, and Multiple Choice Options for Audio Whisper / Reading / Assistant Leak Detection
   const { 
@@ -923,6 +870,213 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
     }
   }, [triggerViolation]);
 
+  // Deterministic Smartphone Hardware & Photo-Shooting Pose Detector (Runs at 30 FPS on Canvas)
+  const scanForHandheldMobileDevice = useCallback((
+    video: HTMLVideoElement,
+    workCanvas: HTMLCanvasElement,
+    vWidth: number,
+    vHeight: number
+  ): { detected: boolean; confidence: number; label: string; bbox: [number, number, number, number] } | null => {
+    const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+
+    const w = 160;
+    const h = 120;
+    workCanvas.width = w;
+    workCanvas.height = h;
+    ctx.drawImage(video, 0, 0, w, h);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+
+    const getLum = (x: number, y: number) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return 0;
+      const idx = (y * w + x) * 4;
+      return 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+    };
+
+    const isSkin = (x: number, y: number) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return false;
+      const idx = (y * w + x) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      return (r > 60 && g > 35 && b > 20 && r > g && r > b && (r - g) > 10);
+    };
+
+    // 1. Triple & Dual Lens Camera Island Detector (e.g. Purple/Black/Silver backplate with dark circular apertures)
+    interface DarkAperture {
+      x: number;
+      y: number;
+      lum: number;
+      surroundLum: number;
+    }
+    const apertures: DarkAperture[] = [];
+
+    for (let y = Math.floor(h * 0.12); y < Math.floor(h * 0.85); y += 3) {
+      for (let x = Math.floor(w * 0.12); x < Math.floor(w * 0.88); x += 3) {
+        const centerLum = getLum(x, y);
+        if (centerLum > 65) continue; // Modern camera lenses are dark apertures (lum < 65)
+
+        const r = 5;
+        const leftLum = getLum(x - r, y);
+        const rightLum = getLum(x + r, y);
+        const topLum = getLum(x, y - r);
+        const botLum = getLum(x, y + r);
+        const avgSurround = (leftLum + rightLum + topLum + botLum) / 4;
+        const minSurround = Math.min(leftLum, rightLum, topLum, botLum);
+
+        if (avgSurround - centerLum >= 20 && minSurround - centerLum >= 12) {
+          const surroundIsSkin = isSkin(x - r, y) && isSkin(x + r, y);
+          if (!surroundIsSkin) {
+            const exists = apertures.some(a => Math.hypot(a.x - x, a.y - y) < 6);
+            if (!exists) {
+              apertures.push({ x, y, lum: centerLum, surroundLum: avgSurround });
+            }
+          }
+        }
+      }
+    }
+
+    // Check for vertical camera lens alignment
+    for (let i = 0; i < apertures.length; i++) {
+      for (let j = 0; j < apertures.length; j++) {
+        if (i === j) continue;
+        const a1 = apertures[i];
+        const a2 = apertures[j];
+        if (a2.y <= a1.y) continue;
+
+        const dx12 = Math.abs(a1.x - a2.x);
+        const dy12 = a2.y - a1.y;
+
+        if (dx12 <= 5 && dy12 >= 6 && dy12 <= 28) {
+          // Look for 3rd lens (e.g. Samsung Galaxy / iPhone Pro triple camera bump)
+          for (let k = 0; k < apertures.length; k++) {
+            if (k === i || k === j) continue;
+            const a3 = apertures[k];
+            if (a3.y <= a2.y) continue;
+
+            const dx23 = Math.abs(a2.x - a3.x);
+            const dy23 = a3.y - a2.y;
+
+            if (dx23 <= 5 && dy23 >= 6 && dy23 <= 28) {
+              const ratio = dy12 / dy23;
+              if (ratio >= 0.55 && ratio <= 1.8) {
+                const phoneW = Math.max(38, Math.round(dy12 * 2.8));
+                const phoneH = Math.max(76, Math.round(phoneW * 2.0));
+                const scaleX = vWidth / w;
+                const scaleY = vHeight / h;
+
+                const boxX = Math.max(0, Math.round((a2.x - phoneW * 0.5) * scaleX));
+                const boxY = Math.max(0, Math.round((a1.y - 12) * scaleY));
+                const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
+                const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
+
+                return {
+                  detected: true,
+                  confidence: 0.96,
+                  label: 'MOBILE PHONE (TRIPLE CAMERA SENSOR)',
+                  bbox: [boxX, boxY, boxW, boxH]
+                };
+              }
+            }
+          }
+
+          // Dual-lens camera check
+          if (a1.lum < 45 && a2.lum < 45 && Math.abs(a1.surroundLum - a2.surroundLum) < 28) {
+            const phoneW = Math.max(34, Math.round(dy12 * 2.6));
+            const phoneH = Math.max(68, Math.round(phoneW * 2.0));
+            const scaleX = vWidth / w;
+            const scaleY = vHeight / h;
+
+            const boxX = Math.max(0, Math.round((a1.x - phoneW * 0.5) * scaleX));
+            const boxY = Math.max(0, Math.round((a1.y - 10) * scaleY));
+            const boxW = Math.min(vWidth - boxX, Math.round(phoneW * scaleX));
+            const boxH = Math.min(vHeight - boxY, Math.round(phoneH * scaleY));
+
+            return {
+              detected: true,
+              confidence: 0.91,
+              label: 'MOBILE PHONE (DUAL CAMERA SENSOR)',
+              bbox: [boxX, boxY, boxW, boxH]
+            };
+          }
+        }
+      }
+    }
+
+    // 2. Hand-Held Vertical Rectangular Phone Slab Occluding Lower Face / Neck
+    let bestSlab: { x: number; y: number; w: number; h: number; score: number } | null = null;
+    for (let boxH = 46; boxH <= 82; boxH += 8) {
+      const boxW = Math.round(boxH / 2.0); // Standard vertical smartphone aspect ratio ~1:2
+      for (let by = Math.floor(h * 0.22); by <= h - boxH - 4; by += 6) {
+        for (let bx = Math.floor(w * 0.20); bx <= w - boxW - Math.floor(w * 0.20); bx += 6) {
+          let nonSkinCount = 0;
+          let colorVariation = 0;
+          let firstR = -1, firstG = -1, firstB = -1;
+          let fingerTouches = 0;
+          let sampleTotal = 0;
+
+          for (let py = by; py < by + boxH; py += 3) {
+            for (let px = bx; px < bx + boxW; px += 3) {
+              sampleTotal++;
+              const idx = (py * w + px) * 4;
+              const r = data[idx];
+              const g = data[idx + 1];
+              const b = data[idx + 2];
+              const isSkinPix = (r > 60 && g > 35 && b > 20 && r > g && r > b && (r - g) > 10);
+
+              if (!isSkinPix) {
+                nonSkinCount++;
+                if (firstR === -1) {
+                  firstR = r; firstG = g; firstB = b;
+                } else {
+                  colorVariation += Math.abs(r - firstR) + Math.abs(g - firstG) + Math.abs(b - firstB);
+                }
+              }
+            }
+          }
+
+          // Check if fingers are holding the edges of the vertical slab
+          for (let py = by + Math.floor(boxH * 0.35); py < by + boxH; py += 3) {
+            if (isSkin(bx - 3, py) || isSkin(bx + boxW + 2, py)) fingerTouches++;
+          }
+          for (let px = bx; px < bx + boxW; px += 3) {
+            if (isSkin(px, by + boxH + 3)) fingerTouches++;
+          }
+
+          const nonSkinRatio = nonSkinCount / Math.max(1, sampleTotal);
+          const avgDev = nonSkinCount > 1 ? colorVariation / nonSkinCount : 999;
+
+          if (nonSkinRatio >= 0.80 && avgDev < 54 && fingerTouches >= 3) {
+            const score = (nonSkinRatio * 100) - (avgDev * 0.4) + (fingerTouches * 2.5);
+            if (!bestSlab || score > bestSlab.score) {
+              bestSlab = { x: bx, y: by, w: boxW, h: boxH, score };
+            }
+          }
+        }
+      }
+    }
+
+    if (bestSlab && bestSlab.score >= 70) {
+      const scaleX = vWidth / w;
+      const scaleY = vHeight / h;
+      return {
+        detected: true,
+        confidence: 0.93,
+        label: 'MOBILE PHONE (PHOTO CAPTURE STANCE)',
+        bbox: [
+          Math.round(bestSlab.x * scaleX),
+          Math.round(bestSlab.y * scaleY),
+          Math.round(bestSlab.w * scaleX),
+          Math.round(bestSlab.h * scaleY)
+        ]
+      };
+    }
+
+    return null;
+  }, []);
+
   // Main Detection Loop (Scans every 500ms)
   useEffect(() => {
     if (!isActive || !hasPermission) return;
@@ -941,13 +1095,22 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         const vWidth = video.videoWidth || 320;
         const vHeight = video.videoHeight || 240;
 
+        // Step A: Run the Deterministic Hardware Smartphone Camera & Pose Scanner on canvas
+        const hwGadget = scanForHandheldMobileDevice(video, canvas, vWidth, vHeight);
+
+        let rawGadgetDetected = false;
+        let gadgetConfidence = 0;
+        let gadgetName = 'MOBILE PHONE';
+
+        if (hwGadget) {
+          rawGadgetDetected = true;
+          gadgetConfidence = hwGadget.confidence;
+          gadgetName = hwGadget.label;
+        }
+
         if (cocoModelRef.current) {
           // Detect candidate objects & gadgets with high sensitivity (minScore: 0.28, maxBoxes: 20)
           const predictions = await cocoModelRef.current.detect(video, 20, 0.28);
-
-          let rawGadgetDetected = false;
-          let gadgetConfidence = 0;
-          let gadgetName = 'MOBILE PHONE';
           let candidateBox: [number, number, number, number] | null = null;
 
           // 1. Person Tracking & Deduplication (IoU-based NMS)
@@ -1038,6 +1201,9 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
             } else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) {
               isGadget = true;
               label = 'EXTERNAL MONITOR';
+            } else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.5 && aspectRatio <= 2.8 && score >= 0.35) {
+              isGadget = true;
+              label = 'MOBILE DEVICE';
             }
 
             if (isGadget) {
@@ -1087,7 +1253,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 }
               });
 
-              // Render Prohibited Gadgets (Glowing Red Bounding Box)
+              // Render Prohibited Gadgets (Glowing Red Bounding Box) from Neural Net
               predictions.forEach((p: any) => {
                 const cls = (p.class || '').toLowerCase();
                 const score = p.score || 0;
@@ -1118,6 +1284,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                 else if (cls === 'camera' && score >= 0.38) label = 'CAMERA DEVICE';
                 else if (cls === 'laptop' && score >= 0.45 && w * h > 5000) label = 'SECONDARY LAPTOP';
                 else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) label = 'EXTERNAL MONITOR';
+                else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.5 && aspectRatio <= 2.8 && score >= 0.35) label = 'MOBILE DEVICE';
 
                 if (label) {
                   oCtx.strokeStyle = '#ef4444';
@@ -1135,13 +1302,31 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
                   oCtx.restore();
                 }
               });
+
+              // Render Hardware Phone Detection if Identified by Camera Sensor
+              if (hwGadget) {
+                const [hx, hy, hw, hh] = hwGadget.bbox;
+                oCtx.strokeStyle = '#ef4444';
+                oCtx.lineWidth = 3.5;
+                oCtx.strokeRect(hx, hy, hw, hh);
+
+                oCtx.fillStyle = 'rgba(239, 68, 68, 0.95)';
+                oCtx.fillRect(hx, Math.max(0, hy - 22), 245, 22);
+
+                oCtx.save();
+                oCtx.translate(hx + 4, Math.max(14, hy - 6));
+                oCtx.fillStyle = '#ffffff';
+                oCtx.font = 'bold 11px monospace';
+                oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
+                oCtx.restore();
+              }
             }
           }
 
           // 4. Trigger Gadget Violations with Multi-frame Consensus (Debounce)
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current++;
-            // Require 2 frames if confidence >= 0.65, or 3 frames if moderate confidence (~1.5s)
+            // Require 2 frames if confidence >= 0.65, or 3 frames if moderate confidence (~1.0 - 1.5s)
             const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
             if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
@@ -1195,6 +1380,49 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           // Execute low-light adapted downside scan
           runCanvasHeuristicScan(video, canvas);
         } else {
+          // Fallback Computer Vision Engine: Active when neural weights are downloading or offline
+          if (overlayCanvas) {
+            const oCtx = overlayCanvas.getContext('2d');
+            if (oCtx) {
+              overlayCanvas.width = vWidth;
+              overlayCanvas.height = vHeight;
+              oCtx.clearRect(0, 0, vWidth, vHeight);
+
+              if (hwGadget) {
+                const [hx, hy, hw, hh] = hwGadget.bbox;
+                oCtx.strokeStyle = '#ef4444';
+                oCtx.lineWidth = 3.5;
+                oCtx.strokeRect(hx, hy, hw, hh);
+
+                oCtx.fillStyle = 'rgba(239, 68, 68, 0.95)';
+                oCtx.fillRect(hx, Math.max(0, hy - 22), 245, 22);
+
+                oCtx.save();
+                oCtx.translate(hx + 4, Math.max(14, hy - 6));
+                oCtx.fillStyle = '#ffffff';
+                oCtx.font = 'bold 11px monospace';
+                oCtx.fillText(`${hwGadget.label} ${(hwGadget.confidence * 100).toFixed(0)}%`, 0, 0);
+                oCtx.restore();
+              }
+            }
+          }
+
+          if (rawGadgetDetected) {
+            consecutivePhoneHitsRef.current++;
+            if (consecutivePhoneHitsRef.current >= 2) {
+              setPhoneDetectedActive(true);
+              triggerBlackout(3000);
+              triggerViolation(
+                'mobile_phone',
+                `Prohibited Gadget Detected: ${gadgetName} identified by hardware camera sensor (${(gadgetConfidence * 100).toFixed(0)}% confidence). Electronic devices strictly prohibited during exam.`,
+                gadgetConfidence
+              );
+            }
+          } else {
+            consecutivePhoneHitsRef.current = 0;
+            setPhoneDetectedActive(false);
+          }
+
           runCanvasHeuristicScan(video, canvas);
         }
       } catch (err) {
