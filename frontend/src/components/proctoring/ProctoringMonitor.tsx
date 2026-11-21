@@ -67,6 +67,7 @@ interface QuestionAudioMetadata {
 interface ProctoringMonitorProps {
   onViolation?: (violation: ProctoringViolation) => void;
   onCategoryStrikeChange?: (stats: CategoryStrikeStats) => void;
+  onGazeStatusChange?: (status: 'center' | 'downward_lap' | 'away' | 'tilted') => void;
   isActive?: boolean;
   variant?: 'floating' | 'interview' | 'compact';
   title?: string;
@@ -87,6 +88,7 @@ const COMMON_STOPWORDS = new Set([
 export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   onViolation,
   onCategoryStrikeChange,
+  onGazeStatusChange,
   isActive = true,
   variant = 'floating',
   title = "AI Proctoring Guard",
@@ -128,6 +130,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   const [personStatus, setPersonStatus] = useState<'normal' | 'absent' | 'multiple'>('normal');
   const [gazeStatus, setGazeStatus] = useState<'center' | 'downward_lap' | 'away' | 'tilted'>('center');
   const [audioLeakActive, setAudioLeakActive] = useState(false);
+
+  useEffect(() => {
+    onGazeStatusChange?.(gazeStatus);
+  }, [gazeStatus, onGazeStatusChange]);
 
   const cocoModelRef = useRef<any>(null);
   const isAnalyzingRef = useRef(false);

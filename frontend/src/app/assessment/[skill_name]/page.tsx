@@ -31,6 +31,8 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
   // Initial Student Agreement & Instructions Screen
   const [hasAcceptedRules, setHasAcceptedRules] = useState(false);
   const [acknowledgedPolicy, setAcknowledgedPolicy] = useState(false);
+  const [workspaceSweepConfirmed, setWorkspaceSweepConfirmed] = useState(false);
+  const [activeGazeStatus, setActiveGazeStatus] = useState<'center' | 'downward_lap' | 'away' | 'tilted'>('center');
 
   // Pre-assessment Webcam Verification Gate State
   const [webcamStatus, setWebcamStatus] = useState<'prompt' | 'checking' | 'active' | 'denied'>('checking');
@@ -223,10 +225,18 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
       if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error("Webcam access is not supported by this browser.");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
-        audio: false
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
+          audio: true
+        });
+      } catch (_) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
+          audio: false
+        });
+      }
       preCheckStreamRef.current = stream;
       if (preCheckVideoRef.current) {
         preCheckVideoRef.current.srcObject = stream;
@@ -362,7 +372,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
   };
 
   const handleStartAssessment = () => {
-    if (!acknowledgedPolicy) return;
+    if (!acknowledgedPolicy || !workspaceSweepConfirmed) return;
     if (webcamStatus !== 'active') {
       alert("Webcam must be turned on to begin this assessment.");
       return;
@@ -713,19 +723,35 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </div>
           </div>
 
-          {/* Student Declaration Checkbox */}
-          <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-4 mb-6">
-            <label className="flex items-start gap-3 cursor-pointer select-none">
-              <input 
-                type="checkbox"
-                checked={acknowledgedPolicy}
-                onChange={(e) => setAcknowledgedPolicy(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded text-emerald-800 accent-emerald-800 focus:ring-emerald-800 cursor-pointer"
-              />
-              <span className="text-xs text-stone-700 leading-relaxed font-medium">
-                I confirm that I will complete this assessment independently. I understand that AI camera proctoring is enabled with real-time mobile phone photo-capture tracking, browser window focus enforcement, and anti-cheat telemetry. Violations will impact competency score and Global Learner Index (GLI).
-              </span>
-            </label>
+          {/* Student Declaration & Workspace Sweep Checklist */}
+          <div className="space-y-3 mb-6">
+            <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-3.5">
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input 
+                  type="checkbox"
+                  checked={acknowledgedPolicy}
+                  onChange={(e) => setAcknowledgedPolicy(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-emerald-800 accent-emerald-800 focus:ring-emerald-800 cursor-pointer"
+                />
+                <span className="text-xs text-stone-700 leading-relaxed font-medium">
+                  <strong>Academic &amp; Proctoring Policy:</strong> I confirm I will complete this test independently. I agree that webcam, microphone, screen focus, and audio analysis are active with 3 standard warning strikes and 10 downward gaze warning chances.
+                </span>
+              </label>
+            </div>
+
+            <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-3.5">
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input 
+                  type="checkbox"
+                  checked={workspaceSweepConfirmed}
+                  onChange={(e) => setWorkspaceSweepConfirmed(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-emerald-800 accent-emerald-800 focus:ring-emerald-800 cursor-pointer"
+                />
+                <span className="text-xs text-stone-700 leading-relaxed font-medium">
+                  <strong>Workspace &amp; Desk Clearance:</strong> I confirm my desk surface, keyboard area, and lap are clear of mobile phones, secondary displays, smartwatches, or notes.
+                </span>
+              </label>
+            </div>
           </div>
 
           {/* Action Buttons */}
@@ -738,13 +764,18 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             </Link>
             <button
               onClick={handleStartAssessment}
-              disabled={!acknowledgedPolicy || webcamStatus !== 'active'}
+              disabled={!acknowledgedPolicy || !workspaceSweepConfirmed || webcamStatus !== 'active'}
               className="w-full sm:w-auto px-6 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-semibold shadow-2xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
             >
               {webcamStatus !== 'active' ? (
                 <>
                   <Lock className="w-3.5 h-3.5" />
                   <span>Webcam Required to Begin Assessment</span>
+                </>
+              ) : !acknowledgedPolicy || !workspaceSweepConfirmed ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Confirm Declarations Above to Start</span>
                 </>
               ) : (
                 <>
@@ -1098,8 +1129,22 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
         </div>
       </header>
 
+      {/* Dynamic Security Anti-Leak Full-Screen Watermark Grid */}
+      <div 
+        className="fixed inset-0 pointer-events-none select-none z-0 overflow-hidden opacity-[0.035] flex flex-wrap content-start gap-12 p-6 rotate-[-12deg] scale-125"
+        aria-hidden="true"
+      >
+        {Array.from({ length: 48 }).map((_, i) => (
+          <div key={i} className="text-[11px] font-mono font-bold text-stone-900 tracking-wider uppercase">
+            {typeof window !== 'undefined' && localStorage.getItem('student_id') 
+              ? `ID:${localStorage.getItem('student_id')!.slice(0, 10)}` 
+              : 'VERIFIED-STUDENT'} • {skillName} • CONFIDENTIAL EXAM
+          </div>
+        ))}
+      </div>
+
       {/* Main Content */}
-      <main className="flex-1 flex items-center justify-center p-4">
+      <main className="flex-1 flex items-center justify-center p-4 relative z-10">
         <div className="w-full max-w-3xl">
           {loadError ? (
             <div className="bg-white rounded-xl shadow-sm border border-stone-200 p-8 text-center animate-in zoom-in-95 duration-150">
@@ -1136,7 +1181,27 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
               <div className="text-xs text-stone-500">Synthesizing adaptive assessment item...</div>
             </div>
           ) : question ? (
-            <div className="bg-white rounded-xl shadow-sm border border-stone-200 p-6 md:p-8 animate-in fade-in duration-200 relative overflow-hidden">
+            <div className="relative">
+              {/* Adaptive Screen Soft-Blur Overlay on Downward Lap Gaze */}
+              {activeGazeStatus === 'downward_lap' && (
+                <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-stone-950/40 backdrop-blur-xs rounded-xl animate-in fade-in duration-200 pointer-events-none">
+                  <div className="bg-amber-950/95 border-2 border-amber-500 text-amber-100 px-5 py-4 rounded-2xl shadow-2xl flex items-center gap-3.5 max-w-md">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+                      <EyeOff className="w-5 h-5 text-amber-400 animate-bounce" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-amber-200 uppercase tracking-wider font-mono">Content Paused • Downward Gaze</div>
+                      <div className="text-[11px] text-amber-300/90 mt-0.5 leading-snug">
+                        Looking down towards your lap or desk is restricted. Please look up and face the screen to resume.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className={`bg-white rounded-xl shadow-sm border border-stone-200 p-6 md:p-8 animate-in fade-in duration-200 relative overflow-hidden transition-all duration-300 ${
+                activeGazeStatus === 'downward_lap' ? 'blur-md select-none pointer-events-none' : ''
+              }`}>
               
               {/* Forensic Stationery Watermark: Crisp diagonal watermark across background that AI Vision captures on photo without cluttering question view */}
               <div 
@@ -1302,6 +1367,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
                 </div>
               </div>
 
+              </div>
             </div>
           ) : (
             <div className="text-center text-stone-500 text-xs">No active question found.</div>
@@ -1474,6 +1540,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
           currentOptions={question?.options || []}
           onViolation={handleProctoringViolation}
           onCategoryStrikeChange={setCategoryStats}
+          onGazeStatusChange={setActiveGazeStatus}
           onCameraStatusChange={(active, err) => {
             setIsCameraActive(active);
             setCameraBlockError(err || null);
