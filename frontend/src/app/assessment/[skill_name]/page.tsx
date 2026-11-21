@@ -15,6 +15,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Editor from '@monaco-editor/react';
 import { ProctoringMonitor, ProctoringViolation, CategoryStrikeStats } from '@/components/proctoring/ProctoringMonitor';
+import { WorkspaceCalibrationModal, WorkspaceCalibrationProfile } from '@/components/proctoring/WorkspaceCalibrationModal';
+
 import { 
   getOrLoadProctoringModel, 
   subscribeModelProgress, 
@@ -38,6 +40,9 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
   const [acknowledgedPolicy, setAcknowledgedPolicy] = useState(false);
   const [workspaceSweepConfirmed, setWorkspaceSweepConfirmed] = useState(false);
   const [activeGazeStatus, setActiveGazeStatus] = useState<'center' | 'downward_lap' | 'away' | 'tilted'>('center');
+  const [calibrationProfile, setCalibrationProfile] = useState<WorkspaceCalibrationProfile | null>(null);
+  const [isCalibrationOpen, setIsCalibrationOpen] = useState(false);
+
 
   // Pre-assessment Webcam Verification Gate State
   const [webcamStatus, setWebcamStatus] = useState<'prompt' | 'checking' | 'active' | 'denied'>('checking');
@@ -418,6 +423,14 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
       alert("AI Vision Neural Net is initializing. Please wait a moment for the model weights to complete downloading.");
       return;
     }
+    // Launch 5-Point Workspace & Gaze Calibration Modal
+    setIsCalibrationOpen(true);
+  };
+
+  const handleCalibrationComplete = (profile: WorkspaceCalibrationProfile) => {
+    setCalibrationProfile(profile);
+    setIsCalibrationOpen(false);
+
     // Release pre-check video stream so ProctoringMonitor can cleanly bind camera
     if (preCheckStreamRef.current) {
       preCheckStreamRef.current.getTracks().forEach(t => t.stop());
@@ -427,6 +440,7 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
     setIsCameraActive(true);
     fetchNextQuestion(difficulty, [], 1);
   };
+
 
   const handleOptionSelect = (opt: string) => {
     if (feedback || isSubmitting || !isCameraActive) return;
@@ -1647,8 +1661,18 @@ export default function AssessmentPage({ params }: { params: Promise<{ skill_nam
             setCameraBlockError(err || null);
           }}
           retryCameraTrigger={retryCameraCounter}
+          calibrationProfile={calibrationProfile}
         />
       )}
+
+      {/* 5-Point Workspace & Gaze Calibration Modal */}
+      <WorkspaceCalibrationModal
+        isOpen={isCalibrationOpen}
+        onCalibrationComplete={handleCalibrationComplete}
+        onCancel={() => setIsCalibrationOpen(false)}
+        stream={preCheckStreamRef.current}
+      />
+
     </div>
   );
 }

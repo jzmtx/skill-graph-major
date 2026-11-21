@@ -12,6 +12,8 @@ import {
   isProctoringModelReady 
 } from '@/lib/proctoringModelLoader';
 import { verifyProctorFrame } from '@/lib/api';
+import { WorkspaceCalibrationProfile } from './WorkspaceCalibrationModal';
+
 
 
 export interface ProctoringViolation {
@@ -84,7 +86,9 @@ interface ProctoringMonitorProps {
   onCameraStatusChange?: (isActive: boolean, error?: string | null) => void;
   onModelStatusChange?: (isLoaded: boolean, isLoading: boolean, error?: string | null) => void;
   retryCameraTrigger?: number;
+  calibrationProfile?: WorkspaceCalibrationProfile | null;
 }
+
 
 const COMMON_STOPWORDS = new Set([
   'what', 'which', 'where', 'when', 'from', 'with', 'this', 'that', 'these',
@@ -105,8 +109,10 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
   onBlackoutChange,
   onCameraStatusChange,
   onModelStatusChange,
-  retryCameraTrigger = 0
+  retryCameraTrigger = 0,
+  calibrationProfile
 }) => {
+
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -878,14 +884,31 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
       setPersonStatus('normal');
 
       // 2. Downward Lap Gaze Detection (looking down towards lap / desk / under desk)
-      const isLookingDownAtLap = facePixelCount >= 10 && (
-        (faceTopSkin / Math.max(1, faceBottomSkin) < 0.38) ||
-        (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.35 && !isNightVision)
-      );
-
-      // 3. Eye Gaze Out of Screen / Looking Away Detection (Yaw rotation or sideways pupil drift)
+      let isLookingDownAtLap = false;
+      let isHeadTurnedAway = false;
       const faceYawRatio = faceLeftSkin / Math.max(1, faceRightSkin);
-      const isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 12) && (faceYawRatio > 1.50 || faceYawRatio < 0.62);
+
+      if (calibrationProfile && calibrationProfile.backgroundLocked) {
+        // High-precision calibrated gaze tracking based on 5-point setup!
+        const normCenterY = facePixelCount > 0 ? (faceTopSkin * 0.28 + faceBottomSkin * 0.58) / facePixelCount : 0.38;
+        isLookingDownAtLap = (facePixelCount >= 8) && (
+          (normCenterY > calibrationProfile.screenBottomPitch) ||
+          (faceTopSkin / Math.max(1, faceBottomSkin) < 0.35)
+        );
+
+        isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 10) && (
+          (faceYawRatio < calibrationProfile.minYaw) ||
+          (faceYawRatio > calibrationProfile.maxYaw)
+        );
+      } else {
+        // Fallback default thresholds
+        isLookingDownAtLap = facePixelCount >= 10 && (
+          (faceTopSkin / Math.max(1, faceBottomSkin) < 0.38) ||
+          (faceTopLuminance / Math.max(1, faceBottomLuminance) < 0.35 && !isNightVision)
+        );
+        isHeadTurnedAway = (faceLeftSkin + faceRightSkin >= 12) && (faceYawRatio > 1.50 || faceYawRatio < 0.62);
+      }
+
       const isPupilsShiftedAway = (
         eyeLeftMinLum < 68 && eyeRightMinLum < 68 && (
           (eyeLeftPupilX > 0 && eyeLeftPupilX < w * 0.32 && eyeRightPupilX > 0 && eyeRightPupilX < w * 0.58) ||
@@ -893,6 +916,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         )
       );
       const isLookingAwayFromScreen = isHeadTurnedAway || isPupilsShiftedAway;
+
 
       if (isLookingDownAtLap) {
         consecutiveDownwardFramesRef.current++;
