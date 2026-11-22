@@ -92,10 +92,10 @@ class ProctorPhoneDetector:
         except Exception as e:
             return {"status": "center", "confidence": 0.50, "ratio": 1.0}
 
-    def detect_from_bytes(self, img_bytes: bytes, confidence_threshold: float = 0.30) -> Dict[str, Any]:
+    def detect_from_bytes(self, img_bytes: bytes, confidence_threshold: float = 0.10) -> Dict[str, Any]:
         """
         Detects prohibited mobile phones, remote electronic devices, secondary laptops/screens,
-        counts candidates, and performs ocular gaze estimation.
+        counts candidates, and performs ocular gaze estimation with high sensitivity.
         """
         t0 = time.time()
 
@@ -108,7 +108,8 @@ class ProctorPhoneDetector:
                 orig_w, orig_h = image.size
                 img_np = np.array(image)
 
-                results = self.model(img_np, device=self.device, conf=0.18, verbose=False)
+                # Low confidence threshold (0.07) so angled, case-covered, or dimly-lit mobile phones are captured
+                results = self.model(img_np, device=self.device, conf=0.07, verbose=False)
                 res = results[0]
 
                 best_gadget: Optional[Dict[str, Any]] = None
@@ -140,17 +141,25 @@ class ProctorPhoneDetector:
                     is_gadget = False
                     gadget_label = 'MOBILE PHONE'
 
-                    if cls_name == 'cell phone' and conf >= confidence_threshold:
+                    if cls_name == 'cell phone' and conf >= min(confidence_threshold, 0.10):
                         is_gadget = True
                         gadget_label = 'MOBILE PHONE (AI VISION CONFIRMED)'
-                    elif cls_name == 'remote' and conf >= max(0.30, confidence_threshold):
-                        # Remote class on COCO models accurately matches handheld phone slabs held in fingers
+                    elif cls_name == 'remote' and conf >= min(confidence_threshold, 0.08):
+                        # Remote class on COCO models heavily triggers on smartphones held in hands
                         is_gadget = True
                         gadget_label = 'MOBILE PHONE / GADGET (AI VISION CONFIRMED)'
-                    elif cls_name == 'laptop' and conf >= 0.45 and area > 12000:
+                    elif cls_name in ['mouse', 'book', 'wallet'] and conf >= 0.10:
+                        # Handheld oblong slab in lower torso/lap/hand area
+                        long_side = max(bw, bh)
+                        short_side = max(1, min(bw, bh))
+                        ar = long_side / short_side
+                        if 1.2 <= ar <= 3.2 and 400 < area < 40000:
+                            is_gadget = True
+                            gadget_label = 'HANDHELD DEVICE / SMARTPHONE (SUSPECT OBJECT)'
+                    elif cls_name == 'laptop' and conf >= 0.35 and area > 10000:
                         is_gadget = True
                         gadget_label = 'SECONDARY LAPTOP / SCREEN'
-                    elif cls_name == 'tv' and conf >= 0.50 and area > 18000:
+                    elif cls_name == 'tv' and conf >= 0.40 and area > 15000:
                         is_gadget = True
                         gadget_label = 'EXTERNAL MONITOR'
 

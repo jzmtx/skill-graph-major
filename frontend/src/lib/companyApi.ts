@@ -102,3 +102,17 @@ export const getStudentRecruiterProfile = async (student_id: string) => {
   const response = await api.get(`/api/company/students/${student_id}/profile`);
   return response.data;
 };
+
+export const parseJobDescription = async (formData: FormData) => {
+  const response = await api.post('/api/company/parse-jd', formData, {
+    headers: {
+      'Content-Type': 'multipart/form-data',
+    },
+  });
+  return response.data;
+};
+
+export const parseJobDescriptionText = async (jd_text: string) => {
+  const response = await api.post('/api/company/parse-jd-text', { jd_text });
+  return response.data;
+};

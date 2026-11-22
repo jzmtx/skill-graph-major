@@ -1,9 +1,13 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel
 from typing import Optional, List, Dict
+import io
+import json
 from datetime import datetime, timezone
 from database import supabase, create_auth_client
 from services.hireability import calculate_hireability_index
+from services.llm import call_groq_with_retries
+from groq_models import GROQ_FAST
 from cachetools import TTLCache
 
 router = APIRouter()
@@ -58,6 +62,9 @@ class CompanyAssessmentResult(BaseModel):
 
 class StudentAssessmentStatusUpdate(BaseModel):
     student_status: str
+
+class ParseJDTextRequest(BaseModel):
+    jd_text: str
 
 # ============================================================
 # Auth & Registration
@@ -212,6 +219,100 @@ def _extract_job_meta(job: dict) -> dict:
     job_copy["deadline"] = deadline
     job_copy["is_deadline_passed"] = is_deadline_passed
     return job_copy
+
+def _extract_jd_with_groq(clean_text: str) -> dict:
+    prompt = f"""You are an expert HR Tech and Tech Recruitment AI for SkillGraph.
+Analyze the following Job Description (JD) text and accurately extract the job details:
+1. title: The job title (e.g., "Full Stack Developer", "Data Scientist", "DevOps Engineer").
+2. description: A clear 2-3 sentence overview of the role and team responsibilities.
+3. vacancies: Number of openings (integer, default 1 if not stated).
+4. required_skills: A list of 3 to 10 key technical skills required for the job. For each skill, specify:
+   - "skill_name": Clean canonical name (e.g., "Python", "React", "PostgreSQL", "Docker", "AWS", "FastAPI").
+   - "level": Required verification level (integer):
+     * 1: Fundamental / Junior / Core basics
+     * 2: Intermediate / Production experience / Solid competency
+     * 3: Advanced / System Architecture / Lead level
+
+Job Description Text:
+\"\"\"{clean_text[:7500]}\"\"\"
+
+Respond ONLY with a valid JSON object matching this schema:
+{{
+  "title": "Job Title",
+  "description": "Role overview...",
+  "vacancies": 1,
+  "required_skills": [
+    {{"skill_name": "Python", "level": 2}},
+    {{"skill_name": "FastAPI", "level": 1}}
+  ]
+}}"""
+
+    res = call_groq_with_retries(
+        model=GROQ_FAST,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.2,
+        response_format={"type": "json_object"}
+    )
+    content_str = res.choices[0].message.content.strip()
+    data = json.loads(content_str)
+    return {
+        "success": True,
+        "title": data.get("title", "Software Engineer"),
+        "description": data.get("description", ""),
+        "vacancies": int(data.get("vacancies", 1) or 1),
+        "required_skills": data.get("required_skills", [])
+    }
+
+@router.post("/parse-jd")
+async def parse_job_description(
+    file: Optional[UploadFile] = File(None),
+    jd_text: Optional[str] = Form(None)
+):
+    """
+    Auto-extracts job title, overview, vacancies, and required skills with competency levels
+    from uploaded JD document (PDF, DOCX, TXT) or raw pasted text using AI.
+    """
+    try:
+        extracted_text = ""
+        if file is not None:
+            filename = (file.filename or "").lower()
+            content = await file.read()
+            if filename.endswith(".pdf"):
+                from pdfminer.high_level import extract_text
+                extracted_text = extract_text(io.BytesIO(content))
+            elif filename.endswith(".docx"):
+                import docx
+                doc = docx.Document(io.BytesIO(content))
+                extracted_text = "\n".join([p.text for p in doc.paragraphs if p.text.strip()])
+            else:
+                extracted_text = content.decode("utf-8", errors="ignore")
+        elif jd_text:
+            extracted_text = jd_text
+
+        if not extracted_text or not extracted_text.strip():
+            raise HTTPException(status_code=400, detail="No readable text found in uploaded file or text input.")
+
+        return _extract_jd_with_groq(extracted_text.strip())
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("[ParseJD] Error:", e)
+        raise HTTPException(status_code=500, detail=f"Failed to parse JD: {str(e)}")
+
+@router.post("/parse-jd-text")
+async def parse_job_description_text(req: ParseJDTextRequest):
+    """
+    Auto-extracts job title, overview, vacancies, and required skills from JSON payload.
+    """
+    try:
+        if not req.jd_text or not req.jd_text.strip():
+            raise HTTPException(status_code=400, detail="Job description text cannot be empty.")
+        return _extract_jd_with_groq(req.jd_text.strip())
+    except HTTPException:
+        raise
+    except Exception as e:
+        print("[ParseJDText] Error:", e)
+        raise HTTPException(status_code=500, detail=f"Failed to parse JD: {str(e)}")
 
 @router.post("/jobs/{auth_id}")
 async def post_job(auth_id: str, payload: JobPostingCreate):

@@ -987,27 +987,51 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
         // Step A: GPU-Accelerated Neural AI Verification on RTX 3050 (Detects Phones, Handhelds, and Gaze)
         const nowMs = Date.now();
 
-        if (nowMs - lastBackendVerificationRef.current > 1200 && !isVerifyingWithAiRef.current) {
+        if (nowMs - lastBackendVerificationRef.current > 1000 && !isVerifyingWithAiRef.current) {
           lastBackendVerificationRef.current = nowMs;
           isVerifyingWithAiRef.current = true;
           try {
-            const frameSnap = canvas.toDataURL('image/jpeg', 0.65);
+            const captureCanvas = document.createElement('canvas');
+            captureCanvas.width = Math.min(640, vWidth);
+            captureCanvas.height = Math.min(480, vHeight);
+            const cCtx = captureCanvas.getContext('2d');
+            if (cCtx) {
+              cCtx.drawImage(video, 0, 0, captureCanvas.width, captureCanvas.height);
+            }
+            const frameSnap = captureCanvas.toDataURL('image/jpeg', 0.80);
+
             verifyProctorFrame({ frame_base64: frameSnap }).then((res) => {
-              if (res && res.detected && res.confidence >= 0.30) {
+              if (res && res.detected && res.confidence >= 0.10) {
+                const confPct = Math.round(res.confidence * 100);
                 latestAiDetectionRef.current = {
                   bbox: res.bbox && res.bbox.length === 4 ? res.bbox : [vWidth * 0.45, vHeight * 0.45, vWidth * 0.4, vHeight * 0.5],
                   label: res.label || 'PROHIBITED GADGET / PHONE DETECTED',
                   confidence: res.confidence,
                   timestamp: Date.now()
                 };
+
+                // Immediate strike and blackout on verified mobile phone detection
+                setPhoneDetectedActive(true);
+                triggerBlackout(3000);
+                triggerViolation(
+                  'mobile_phone',
+                  `Prohibited Gadget Detected: ${res.label || 'MOBILE PHONE'} detected in camera feed (${confPct}% confidence). Mobile phones and external devices are strictly prohibited.`,
+                  res.confidence
+                );
               }
+
               // Gaze telemetry from neural verification
               if (res && res.gaze) {
                 if (res.gaze.status === 'downward_lap') {
                   setGazeStatus('downward_lap');
+                  triggerViolation(
+                    'blind_spot_gaze',
+                    'Downward Lap Gaze Detected: Candidate looking down towards lap or concealed device. Please maintain gaze on the assessment.',
+                    0.92
+                  );
                 } else if (res.gaze.status === 'away') {
                   setGazeStatus('away');
-                } else if (res.gaze.status === 'center' && gazeStatus !== 'center') {
+                } else if (res.gaze.status === 'center') {
                   setGazeStatus('center');
                 }
               }
@@ -1094,35 +1118,26 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
             let label = '';
 
             if (cls === 'cell phone') {
-              // Reject square shapes (aspectRatio < 1.25) like hands, watches, mugs unless extremely high confidence
-              if (aspectRatio < 1.25) {
-                if (score >= 0.70) {
-                  isGadget = true;
-                  label = 'MOBILE PHONE';
-                }
-              } else if (aspectRatio >= 1.35) {
-                // High confidence rectangular mobile phone profile
-                if (score >= 0.38 || (score >= 0.30 && isNearCandidate)) {
-                  isGadget = true;
-                  label = 'MOBILE PHONE';
-                }
-              } else if (score >= 0.48) {
+              if (aspectRatio >= 1.25 && (score >= 0.20 || (score >= 0.15 && isNearCandidate))) {
+                isGadget = true;
+                label = 'MOBILE PHONE';
+              } else if (score >= 0.35) {
                 isGadget = true;
                 label = 'MOBILE PHONE';
               }
-            } else if (cls === 'remote' && score >= 0.40 && aspectRatio >= 1.4) {
+            } else if (cls === 'remote' && (score >= 0.18 || (score >= 0.14 && isNearCandidate))) {
               isGadget = true;
-              label = 'REMOTE GADGET';
-            } else if (cls === 'camera' && score >= 0.38) {
+              label = 'REMOTE GADGET / PHONE';
+            } else if (cls === 'camera' && score >= 0.28) {
               isGadget = true;
               label = 'CAMERA DEVICE';
-            } else if (cls === 'laptop' && score >= 0.45 && w * h > 5000) {
+            } else if (cls === 'laptop' && score >= 0.35 && w * h > 5000) {
               isGadget = true;
               label = 'SECONDARY LAPTOP';
-            } else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) {
+            } else if ((cls === 'tv' || cls === 'monitor') && score >= 0.38 && w * h > 8000) {
               isGadget = true;
               label = 'EXTERNAL MONITOR';
-            } else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.5 && aspectRatio <= 2.8 && score >= 0.35) {
+            } else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.4 && aspectRatio <= 3.0 && score >= 0.25) {
               isGadget = true;
               label = 'MOBILE DEVICE';
             }
@@ -1198,14 +1213,13 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
                 let label = '';
                 if (cls === 'cell phone') {
-                  if (aspectRatio >= 1.35 && (score >= 0.38 || (score >= 0.30 && isNearCandidate))) label = 'MOBILE PHONE';
-                  else if (aspectRatio < 1.25 && score >= 0.70) label = 'MOBILE PHONE';
-                  else if (score >= 0.48) label = 'MOBILE PHONE';
-                } else if (cls === 'remote' && score >= 0.40 && aspectRatio >= 1.4) label = 'REMOTE GADGET';
-                else if (cls === 'camera' && score >= 0.38) label = 'CAMERA DEVICE';
-                else if (cls === 'laptop' && score >= 0.45 && w * h > 5000) label = 'SECONDARY LAPTOP';
-                else if ((cls === 'tv' || cls === 'monitor') && score >= 0.48 && w * h > 8000) label = 'EXTERNAL MONITOR';
-                else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.5 && aspectRatio <= 2.8 && score >= 0.35) label = 'MOBILE DEVICE';
+                  if (aspectRatio >= 1.25 && (score >= 0.20 || (score >= 0.15 && isNearCandidate))) label = 'MOBILE PHONE';
+                  else if (score >= 0.35) label = 'MOBILE PHONE';
+                } else if (cls === 'remote' && (score >= 0.18 || (score >= 0.14 && isNearCandidate))) label = 'REMOTE GADGET / PHONE';
+                else if (cls === 'camera' && score >= 0.28) label = 'CAMERA DEVICE';
+                else if (cls === 'laptop' && score >= 0.35 && w * h > 5000) label = 'SECONDARY LAPTOP';
+                else if ((cls === 'tv' || cls === 'monitor') && score >= 0.38 && w * h > 8000) label = 'EXTERNAL MONITOR';
+                else if ((cls === 'book' || cls === 'handbag') && isNearCandidate && aspectRatio >= 1.4 && aspectRatio <= 3.0 && score >= 0.25) label = 'MOBILE DEVICE';
 
                 if (label) {
                   oCtx.strokeStyle = '#ef4444';
@@ -1249,7 +1263,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
           // 4. Trigger Gadget Violations with Multi-frame Consensus (Debounce)
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current = Math.min(5, consecutivePhoneHitsRef.current + 1);
-            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
+            const requiredFrames = (gadgetConfidence >= 0.20 || Boolean(aiDet && (nowMs - aiDet.timestamp < 3000))) ? 1 : 2;
             if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
@@ -1338,7 +1352,7 @@ export const ProctoringMonitor: React.FC<ProctoringMonitorProps> = ({
 
           if (rawGadgetDetected) {
             consecutivePhoneHitsRef.current = Math.min(5, consecutivePhoneHitsRef.current + 1);
-            const requiredFrames = gadgetConfidence >= 0.65 ? 2 : 3;
+            const requiredFrames = (gadgetConfidence >= 0.20 || Boolean(aiDet && (nowMs - aiDet.timestamp < 3000))) ? 1 : 2;
             if (consecutivePhoneHitsRef.current >= requiredFrames) {
               setPhoneDetectedActive(true);
               triggerBlackout(3000);
