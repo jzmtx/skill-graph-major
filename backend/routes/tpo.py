@@ -452,11 +452,28 @@ async def get_college_analytics(auth_id: str):
             skill_counts[s["skill_name"]] = skill_counts.get(s["skill_name"], 0) + 1
         top_skills = sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)[:10]
 
-        applications = supabase.table("applications").select("id, status").in_("student_id", student_ids).execute()
+        # Placement stats across modern job_applications and legacy applications tables
+        ja_apps = []
+        try:
+            ja_res = supabase.table("job_applications").select("id, status").in_("student_id", student_ids).execute()
+            if ja_res.data:
+                ja_apps = ja_res.data
+        except Exception:
+            pass
+
+        legacy_apps = []
+        try:
+            leg_res = supabase.table("applications").select("id, status").in_("student_id", student_ids).execute()
+            if leg_res.data:
+                legacy_apps = leg_res.data
+        except Exception:
+            pass
+
+        all_target_apps = ja_apps if ja_apps else legacy_apps
         placement_stats = {
-            "total_applications": len(applications.data),
-            "hired": len([a for a in applications.data if a["status"] == "hired"]),
-            "shortlisted": len([a for a in applications.data if a["status"] == "shortlisted"])
+            "total_applications": len(all_target_apps),
+            "hired": len([a for a in all_target_apps if a.get("status") == "hired"]),
+            "shortlisted": len([a for a in all_target_apps if a.get("status") == "shortlisted"])
         }
         
         # Branch-wise stats
