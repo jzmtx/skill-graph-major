@@ -931,10 +931,15 @@ async def get_application_assessment(app_id: str):
 @router.post("/applications/{app_id}/assessment")
 async def assign_application_assessment(app_id: str, payload: CompanyAssessmentCreate):
     try:
-        # Check if one already exists
+        # Check if one already exists - if so, update (upsert)
         existing = supabase.table("company_assessments").select("*").eq("application_id", app_id).execute()
         if existing.data:
-            raise HTTPException(status_code=400, detail="Assessment already assigned to this application")
+            update_data = {
+                "assessment_link": payload.assessment_link,
+                "guidelines": payload.guidelines
+            }
+            res = supabase.table("company_assessments").update(update_data).eq("id", existing.data[0]["id"]).execute()
+            return res.data[0]
             
         result = supabase.table("company_assessments").insert({
             "application_id": app_id,

@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { getJobApplicants, updateApplicationStatus, getApplicationMessages, sendApplicationMessage, getApplicationAssessment, assignApplicationAssessment, updateAssessmentCompanyResult, deleteApplicationMessage, autoShortlistJob } from '@/lib/companyApi';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, User, FileText, Check, X, Star, Mail, Phone, GraduationCap, ShieldCheck, CheckCircle2, Sparkles, ExternalLink, Award, MessageSquare, Send, ClipboardList, Link as LinkIcon, Image as ImageIcon, Trash2, Zap, Briefcase, GitPullRequest, Code2, Building2 } from 'lucide-react';
+import { ArrowLeft, User, FileText, Check, X, Star, Mail, Phone, GraduationCap, ShieldCheck, CheckCircle2, Sparkles, ExternalLink, Award, MessageSquare, Send, ClipboardList, Link as LinkIcon, Image as ImageIcon, Trash2, Zap, Briefcase, GitPullRequest, Code2, Building2, Video, Copy, CheckCheck } from 'lucide-react';
 import Link from 'next/link';
 import ReactMarkdown from 'react-markdown';
 import CreativeChatConsole from '@/components/chat/CreativeChatConsole';
@@ -44,13 +44,157 @@ export default function JobApplicantsPage() {
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Assessment state
+  // Assessment & Shortlist Next-Steps state
   const [assessmentData, setAssessmentData] = useState<any>(null);
-  const [showAssessmentModal, setShowAssessmentModal] = useState(false);
+  const [showShortlistModal, setShowShortlistModal] = useState(false);
+  const [assmtType, setAssmtType] = useState<'interview' | 'assessment'>('interview');
   const [assmtLink, setAssmtLink] = useState('');
   const [assmtGuidelines, setAssmtGuidelines] = useState('');
+  const [sendNotificationMsg, setSendNotificationMsg] = useState(true);
+  const [customMessage, setCustomMessage] = useState('');
+  const [userEditedMessage, setUserEditedMessage] = useState(false);
   const [assmtResult, setAssmtResult] = useState('');
   const [submittingAssmt, setSubmittingAssmt] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const generateDefaultMessage = (
+    applicantName: string,
+    roleTitle: string,
+    company: string,
+    type: 'interview' | 'assessment',
+    link: string,
+    guidelines: string
+  ) => {
+    const roundLabel = type === 'interview' ? 'Live Technical Interview' : 'Technical Assessment Challenge';
+    return `Hi ${applicantName},\n\nCongratulations! We were impressed by your verified SkillGraph profile and have shortlisted your application for the ${roleTitle} role at ${company}.\n\nNext Steps (${roundLabel}):\n• Direct Portal / Meeting Link: ${link || '(Link to follow)'}\n• Preparation & Guidance: ${guidelines || 'Please review your project repositories and relevant fundamentals.'}\n\nPlease join on time and reply in this thread if you have any questions. Best of luck!`;
+  };
+
+  const handleOpenShortlistModal = (applicant: any) => {
+    const currentAssmt = assessmentData?.application_id === applicant.id ? assessmentData : null;
+    const isMeet = currentAssmt?.assessment_link?.includes('meet.google') || currentAssmt?.assessment_link?.includes('zoom') || currentAssmt?.assessment_link?.includes('teams');
+    const detectedType: 'interview' | 'assessment' = isMeet ? 'interview' : (currentAssmt ? 'assessment' : 'interview');
+    
+    const studentName = (applicant.student || applicant.students)?.name || 'Candidate';
+    const cName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Our Recruitment Team';
+    const roleTitle = jobMeta?.title || 'Open Position';
+
+    const defaultInterviewLink = 'https://meet.google.com/new';
+    const defaultAssmtLink = 'https://skillgraph.dev/assessment/live-test';
+    const defaultInterviewNotes = '45-minute technical discussion covering system architecture, algorithms, and walkthrough of your Level 2 SkillGraph verified projects. Please ensure camera and screen share are operational.';
+    const defaultAssmtNotes = '48-hour algorithmic and implementation challenge. Please test edge cases and document code structure before final submission.';
+
+    const link = currentAssmt?.assessment_link || (detectedType === 'interview' ? defaultInterviewLink : defaultAssmtLink);
+    const guidelines = currentAssmt?.guidelines || (detectedType === 'interview' ? defaultInterviewNotes : defaultAssmtNotes);
+
+    setAssmtType(detectedType);
+    setAssmtLink(link);
+    setAssmtGuidelines(guidelines);
+    setSendNotificationMsg(true);
+    setUserEditedMessage(false);
+    setCustomMessage(generateDefaultMessage(studentName, roleTitle, cName, detectedType, link, guidelines));
+    setShowShortlistModal(true);
+  };
+
+  const handleTypeChange = (newType: 'interview' | 'assessment') => {
+    setAssmtType(newType);
+    const defaultInterviewLink = 'https://meet.google.com/new';
+    const defaultAssmtLink = 'https://skillgraph.dev/assessment/live-test';
+    const defaultInterviewNotes = '45-minute technical discussion covering system architecture, algorithms, and walkthrough of your Level 2 SkillGraph verified projects. Please ensure camera and screen share are operational.';
+    const defaultAssmtNotes = '48-hour algorithmic and implementation challenge. Please test edge cases and document code structure before final submission.';
+
+    const newLink = newType === 'interview' ? defaultInterviewLink : defaultAssmtLink;
+    const newGuidelines = newType === 'interview' ? defaultInterviewNotes : defaultAssmtNotes;
+    
+    if (!assmtLink || assmtLink === defaultInterviewLink || assmtLink === defaultAssmtLink) {
+      setAssmtLink(newLink);
+    }
+    if (!assmtGuidelines || assmtGuidelines === defaultInterviewNotes || assmtGuidelines === defaultAssmtNotes) {
+      setAssmtGuidelines(newGuidelines);
+    }
+
+    if (!userEditedMessage && selectedApplicant) {
+      const studentName = (selectedApplicant.student || selectedApplicant.students)?.name || 'Candidate';
+      const cName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Our Recruitment Team';
+      const roleTitle = jobMeta?.title || 'Open Position';
+      setCustomMessage(generateDefaultMessage(studentName, roleTitle, cName, newType, newLink, newGuidelines));
+    }
+  };
+
+  const handleLinkChange = (newLink: string) => {
+    setAssmtLink(newLink);
+    if (!userEditedMessage && selectedApplicant) {
+      const studentName = (selectedApplicant.student || selectedApplicant.students)?.name || 'Candidate';
+      const cName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Our Recruitment Team';
+      const roleTitle = jobMeta?.title || 'Open Position';
+      setCustomMessage(generateDefaultMessage(studentName, roleTitle, cName, assmtType, newLink, assmtGuidelines));
+    }
+  };
+
+  const handleGuidelinesChange = (newGuidelines: string) => {
+    setAssmtGuidelines(newGuidelines);
+    if (!userEditedMessage && selectedApplicant) {
+      const studentName = (selectedApplicant.student || selectedApplicant.students)?.name || 'Candidate';
+      const cName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Our Recruitment Team';
+      const roleTitle = jobMeta?.title || 'Open Position';
+      setCustomMessage(generateDefaultMessage(studentName, roleTitle, cName, assmtType, assmtLink, newGuidelines));
+    }
+  };
+
+  const handleConfirmShortlist = async (quickOnly = false) => {
+    if (!selectedApplicant) return;
+    const authId = typeof window !== 'undefined' ? localStorage.getItem('company_auth_id') : null;
+    const companyId = typeof window !== 'undefined' ? localStorage.getItem('company_id') : null;
+    const companyName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Recruitment Team';
+    if (!authId) return;
+
+    setSubmittingAssmt(true);
+    try {
+      // 1. Update status to shortlisted
+      await updateApplicationStatus(authId, selectedApplicant.id, 'shortlisted');
+      const updated = applicants.map(a => a.id === selectedApplicant.id ? { ...a, status: 'shortlisted' } : a);
+      setApplicants(updated);
+      setSelectedApplicant({ ...selectedApplicant, status: 'shortlisted' });
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`cached_applicants_${jobId}`, JSON.stringify(updated));
+      }
+
+      // 2. If not quickOnly and assmtLink provided, upsert assessment & guidelines
+      if (!quickOnly && assmtLink.trim()) {
+        const res = await assignApplicationAssessment(selectedApplicant.id, {
+          assessment_link: assmtLink.trim(),
+          guidelines: assmtGuidelines.trim()
+        });
+        setAssessmentData(res);
+
+        // 3. If notification message requested, send application message
+        if (sendNotificationMsg && customMessage.trim() && companyId) {
+          await sendApplicationMessage(selectedApplicant.id, {
+            sender_type: 'company',
+            sender_id: companyId,
+            sender_name: companyName,
+            message: customMessage.trim()
+          });
+          const msgs = await getApplicationMessages(selectedApplicant.id);
+          setMessages(msgs || []);
+        }
+      }
+
+      setShowShortlistModal(false);
+    } catch (err: any) {
+      console.error(err);
+      alert(err?.response?.data?.detail || 'Failed to update shortlist and next steps.');
+    } finally {
+      setSubmittingAssmt(false);
+    }
+  };
+
+  const handleCopyLink = (url: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
+  };
 
   const fetchApplicants = async (authId: string) => {
     try {
@@ -694,43 +838,121 @@ export default function JobApplicantsPage() {
                 </div>
               )}
 
-              {/* Assessment Section */}
+              {/* Assessment & Next Steps Section */}
               <div className="bg-white rounded-xl shadow-2xs border border-stone-200 p-5">
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-xs font-bold text-stone-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <ClipboardList className="w-4 h-4 text-emerald-800" /> Employer Technical Evaluation
-                  </h3>
-                  {!assessmentData && (
-                    <button onClick={() => setShowAssessmentModal(true)} className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-md hover:bg-emerald-100 transition-colors">
-                      Assign Evaluation
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800">
+                      <ClipboardList className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-xs font-bold text-stone-900 uppercase tracking-wider">
+                        Employer Technical Evaluation & Interview
+                      </h3>
+                      <p className="text-[11px] text-stone-500">Live technical interview link or coding challenge assigned to candidate</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleOpenShortlistModal(selectedApplicant)}
+                    className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-md hover:bg-emerald-100 transition-colors cursor-pointer"
+                  >
+                    {assessmentData ? 'Update Link & Guidance' : 'Assign Interview / Assessment'}
+                  </button>
                 </div>
                 
                 {assessmentData ? (
                   <div className="space-y-3 border-t border-stone-100 pt-3 text-xs">
-                    <div className="flex justify-between items-center">
-                      <span className="text-stone-500 font-medium">Link:</span>
-                      <a href={assessmentData.assessment_link} target="_blank" rel="noreferrer" className="text-emerald-800 font-semibold hover:underline">Open Link</a>
+                    {/* Link row with Open and Copy */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-stone-50 rounded-lg border border-stone-200">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <LinkIcon className="w-3.5 h-3.5 text-emerald-800 shrink-0" />
+                        <span className="text-stone-500 font-medium shrink-0">Evaluation / Meeting URL:</span>
+                        <a 
+                          href={assessmentData.assessment_link} 
+                          target="_blank" 
+                          rel="noreferrer" 
+                          className="text-emerald-800 font-semibold truncate hover:underline"
+                        >
+                          {assessmentData.assessment_link}
+                        </a>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyLink(assessmentData.assessment_link)}
+                          className="px-2 py-1 bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 rounded text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          {copiedLink ? <CheckCheck className="w-3 h-3 text-emerald-700" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedLink ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <a
+                          href={assessmentData.assessment_link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1 bg-emerald-800 hover:bg-emerald-900 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-2xs"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Open</span>
+                        </a>
+                      </div>
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-stone-500 font-medium">Candidate Status:</span>
-                      <span className={`font-bold px-2 py-0.5 rounded text-[10px] uppercase border ${assessmentData.student_status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-stone-100 text-stone-700 border-stone-200'}`}>
-                        {assessmentData.student_status}
-                      </span>
+
+                    {/* Candidate Guidance Notes */}
+                    {assessmentData.guidelines && (
+                      <div className="p-3 bg-stone-50 rounded-lg border border-stone-200">
+                        <span className="text-[10px] font-bold text-stone-500 uppercase tracking-wider block mb-1">
+                          Candidate Guidance & Instructions
+                        </span>
+                        <p className="text-stone-700 leading-relaxed whitespace-pre-wrap text-xs">
+                          {assessmentData.guidelines}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Candidate Status & Direct Message Link */}
+                    <div className="flex items-center justify-between pt-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-stone-500 font-medium">Candidate Status:</span>
+                        <span className={`font-bold px-2.5 py-0.5 rounded text-[10px] uppercase border ${
+                          assessmentData.student_status === 'completed'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : assessmentData.student_status === 'accepted'
+                            ? 'bg-sky-50 text-sky-800 border-sky-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}>
+                          {assessmentData.student_status || 'Pending'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleOpenChat}
+                        className="text-[11px] font-semibold text-emerald-800 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3 h-3" /> Candidate Message Thread
+                      </button>
                     </div>
-                    
-                    <div className="mt-3">
+
+                    {/* Evaluation Result / Score Recording */}
+                    <div className="mt-3 pt-2 border-t border-stone-100">
                       {assessmentData.company_result ? (
-                        <div className="bg-stone-50 p-3 rounded-lg border border-stone-200">
-                          <span className="text-[10px] font-bold text-stone-400 uppercase tracking-wider">Recorded Evaluation</span>
-                          <p className="text-xs font-bold text-stone-800 mt-0.5">{assessmentData.company_result}</p>
+                        <div className="bg-emerald-50/70 p-3 rounded-lg border border-emerald-200 flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider block">Recorded Evaluation Result</span>
+                            <p className="text-xs font-bold text-emerald-950 mt-0.5">{assessmentData.company_result}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setAssmtResult(assessmentData.company_result)}
+                            className="text-[10px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                          >
+                            Edit
+                          </button>
                         </div>
                       ) : (
                         <div className="flex gap-2">
                           <input 
                             type="text" 
-                            placeholder="Score or Result (e.g. Cleared / 92 pts)" 
+                            placeholder="Score or Result (e.g. Cleared / 92 pts / Recommended)" 
                             value={assmtResult} 
                             onChange={e => setAssmtResult(e.target.value)} 
                             className="flex-1 p-2 bg-stone-50 text-xs border border-stone-300 rounded-lg outline-none focus:border-emerald-800 focus:bg-white" 
@@ -745,45 +967,51 @@ export default function JobApplicantsPage() {
                                 setAssmtResult('');
                               } catch(e) { console.error(e); }
                             }} 
-                            className="px-4 py-2 bg-emerald-800 text-white text-xs font-semibold rounded-lg hover:bg-emerald-900 disabled:opacity-50 transition-colors shadow-2xs"
+                            className="px-4 py-2 bg-emerald-800 text-white text-xs font-semibold rounded-lg hover:bg-emerald-900 disabled:opacity-50 transition-colors shadow-2xs cursor-pointer"
                           >
-                            Save
+                            Save Result
                           </button>
                         </div>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <p className="text-xs text-stone-400">No external evaluation assigned to this candidate.</p>
+                  <p className="text-xs text-stone-400 border-t border-stone-100 pt-3">
+                    No external evaluation or interview link assigned to this candidate yet.
+                  </p>
                 )}
               </div>
 
               {/* Action Buttons */}
               <div className="bg-white rounded-xl shadow-2xs border border-stone-200 p-5 flex flex-wrap gap-2.5">
                 <button
-                  disabled={selectedApplicant.status === 'shortlisted'}
-                  onClick={() => handleStatusChange(selectedApplicant.id, 'shortlisted')}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-xs font-semibold hover:bg-amber-100 disabled:opacity-50"
+                  onClick={() => handleOpenShortlistModal(selectedApplicant)}
+                  className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    selectedApplicant.status === 'shortlisted'
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                  }`}
                 >
-                  <Check className="w-4 h-4" /> Shortlist
+                  <Check className="w-4 h-4" />
+                  {selectedApplicant.status === 'shortlisted' ? '⭐ Shortlisted (Manage Next Steps)' : 'Shortlist Candidate'}
                 </button>
                 <button
                   disabled={selectedApplicant.status === 'hired'}
                   onClick={() => handleStatusChange(selectedApplicant.id, 'hired')}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-800 text-white rounded-lg text-xs font-semibold hover:bg-emerald-900 disabled:opacity-50 shadow-2xs"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-emerald-800 text-white rounded-lg text-xs font-semibold hover:bg-emerald-900 disabled:opacity-50 shadow-2xs cursor-pointer"
                 >
                   <Star className="w-4 h-4" /> Hire
                 </button>
                 <button
                   disabled={selectedApplicant.status === 'rejected'}
                   onClick={() => handleStatusChange(selectedApplicant.id, 'rejected')}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-stone-100 text-stone-700 border border-stone-200 rounded-lg text-xs font-semibold hover:bg-stone-200 disabled:opacity-50"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-stone-100 text-stone-700 border border-stone-200 rounded-lg text-xs font-semibold hover:bg-stone-200 disabled:opacity-50 cursor-pointer"
                 >
                   <X className="w-4 h-4" /> Decline
                 </button>
                 <button
                   onClick={handleOpenChat}
-                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="px-4 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <MessageSquare className="w-4 h-4 text-emerald-800" /> Chat
                 </button>
@@ -862,70 +1090,211 @@ export default function JobApplicantsPage() {
         onDeleteMessage={(id) => handleDeleteMessage(String(id))}
       />
 
-      {/* ASSIGN ASSESSMENT MODAL */}
-      {showAssessmentModal && selectedApplicant && (
+      {/* SHORTLIST & INTERVIEW / ASSESSMENT MODAL */}
+      {showShortlistModal && selectedApplicant && (
         <div className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-md w-full p-6 shadow-xl border border-stone-200 animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-bold text-stone-900 flex items-center gap-1.5">
-                <ClipboardList className="w-4 h-4 text-emerald-800" />
-                Assign Evaluation
-              </h3>
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-stone-200 animate-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-stone-200 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700">
+                  <Star className="w-4 h-4 fill-current" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Shortlist & Assign Next Steps
+                  </h3>
+                  <p className="text-[11px] text-stone-500">
+                    Candidate: <span className="font-semibold text-stone-800">{(selectedApplicant.student || selectedApplicant.students)?.name}</span> · {selectedApplicant.match_score}% Match Score
+                  </p>
+                </div>
+              </div>
               <button
-                onClick={() => setShowAssessmentModal(false)}
-                className="p-1 text-stone-400 hover:text-stone-600 rounded-md"
+                type="button"
+                onClick={() => setShowShortlistModal(false)}
+                className="p-1.5 text-stone-400 hover:text-stone-600 rounded-lg hover:bg-stone-100 cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={async (e) => {
-              e.preventDefault();
-              if(!assmtLink.trim()) return;
-              setSubmittingAssmt(true);
-              try {
-                const res = await assignApplicationAssessment(selectedApplicant.id, {
-                  assessment_link: assmtLink.trim(),
-                  guidelines: assmtGuidelines.trim()
-                });
-                setAssessmentData(res);
-                setShowAssessmentModal(false);
-                setAssmtLink('');
-                setAssmtGuidelines('');
-              } catch(err) {
-                console.error(err);
-              } finally {
-                setSubmittingAssmt(false);
-              }
-            }} className="space-y-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleConfirmShortlist(false);
+              }}
+              className="flex-1 overflow-y-auto py-4 space-y-4 pr-1"
+            >
+              {/* Option 1: Select Type */}
               <div>
-                <label className="block text-xs font-semibold text-stone-700 uppercase tracking-wider mb-1">Evaluation Link *</label>
+                <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-2">
+                  Select Next Round Format
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleTypeChange('interview')}
+                    className={`p-3 rounded-xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
+                      assmtType === 'interview'
+                        ? 'border-emerald-800 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-800 shadow-2xs'
+                        : 'border-stone-200 hover:border-stone-300 hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <Video className={`w-4 h-4 mt-0.5 shrink-0 ${assmtType === 'interview' ? 'text-emerald-800' : 'text-stone-500'}`} />
+                    <div>
+                      <div className="text-xs font-bold">Live Technical Interview</div>
+                      <div className="text-[10px] text-stone-500 leading-snug mt-0.5">Google Meet, Zoom, or Teams video call</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTypeChange('assessment')}
+                    className={`p-3 rounded-xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
+                      assmtType === 'assessment'
+                        ? 'border-emerald-800 bg-emerald-50 text-emerald-950 ring-1 ring-emerald-800 shadow-2xs'
+                        : 'border-stone-200 hover:border-stone-300 hover:bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    <Code2 className={`w-4 h-4 mt-0.5 shrink-0 ${assmtType === 'assessment' ? 'text-emerald-800' : 'text-stone-500'}`} />
+                    <div>
+                      <div className="text-xs font-bold">Technical Assessment</div>
+                      <div className="text-[10px] text-stone-500 leading-snug mt-0.5">Coding challenge, test portal, or repo</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Option 2: Meeting / Portal URL */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
+                    {assmtType === 'interview' ? 'Meeting URL (Interview Link) *' : 'Assessment / Portal URL *'}
+                  </label>
+                  <span className="text-[10px] text-stone-400">Quick presets:</span>
+                </div>
                 <input
                   type="url"
                   required
-                  placeholder="https://..."
+                  placeholder={assmtType === 'interview' ? 'https://meet.google.com/...' : 'https://skillgraph.dev/assessment/...'}
                   value={assmtLink}
-                  onChange={e => setAssmtLink(e.target.value)}
+                  onChange={e => handleLinkChange(e.target.value)}
                   className="w-full p-2.5 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:border-emerald-800 focus:bg-white outline-none"
                 />
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleLinkChange('https://meet.google.com/new')}
+                    className="px-2 py-0.5 text-[10px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 rounded border border-stone-200 cursor-pointer"
+                  >
+                    🎥 Google Meet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLinkChange('https://skillgraph.dev/assessment/live-test')}
+                    className="px-2 py-0.5 text-[10px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 rounded border border-stone-200 cursor-pointer"
+                  >
+                    💻 SkillGraph Sandbox
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLinkChange('https://hackerrank.com/tests/skillgraph-eval')}
+                    className="px-2 py-0.5 text-[10px] font-semibold bg-stone-100 hover:bg-stone-200 text-stone-700 rounded border border-stone-200 cursor-pointer"
+                  >
+                    ⚡ HackerRank
+                  </button>
+                </div>
               </div>
+
+              {/* Option 3: Candidate Guidance & Instructions */}
               <div>
-                <label className="block text-xs font-semibold text-stone-700 uppercase tracking-wider mb-1">Guidelines / Details</label>
+                <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-1">
+                  Candidate Guidance & Instructions
+                </label>
                 <textarea
                   rows={3}
-                  placeholder="e.g. Please complete within 48 hours."
+                  placeholder="e.g. 45-minute technical interview covering system architecture and data structures. Please have your camera on."
                   value={assmtGuidelines}
-                  onChange={e => setAssmtGuidelines(e.target.value)}
-                  className="w-full p-2.5 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:border-emerald-800 focus:bg-white outline-none"
+                  onChange={e => handleGuidelinesChange(e.target.value)}
+                  className="w-full p-2.5 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:border-emerald-800 focus:bg-white outline-none leading-relaxed"
                 />
+                <p className="text-[10px] text-stone-500 mt-0.5">
+                  These instructions appear directly on the candidate's dashboard job card and notifications.
+                </p>
               </div>
-              <button
-                type="submit"
-                disabled={submittingAssmt || !assmtLink.trim()}
-                className="w-full py-2.5 bg-emerald-800 text-white rounded-lg text-xs font-semibold hover:bg-emerald-900 transition-colors disabled:opacity-50 shadow-2xs"
-              >
-                {submittingAssmt ? 'Assigning...' : 'Assign to Candidate'}
-              </button>
+
+              {/* Option 4: Candidate Direct Message Notification */}
+              <div className="pt-2 border-t border-stone-100">
+                <label className="flex items-center gap-2 cursor-pointer select-none mb-2">
+                  <input
+                    type="checkbox"
+                    checked={sendNotificationMsg}
+                    onChange={e => setSendNotificationMsg(e.target.checked)}
+                    className="rounded border-stone-300 text-emerald-800 focus:ring-emerald-800 w-3.5 h-3.5"
+                  />
+                  <span className="text-xs font-bold text-stone-800">
+                    Send automated notification message to candidate's SkillGraph inbox
+                  </span>
+                </label>
+
+                {sendNotificationMsg && (
+                  <div className="space-y-1 mt-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-stone-500">
+                      <span>Message Preview (Editable):</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const studentName = (selectedApplicant.student || selectedApplicant.students)?.name || 'Candidate';
+                          const cName = (typeof window !== 'undefined' ? localStorage.getItem('company_name') : null) || 'Our Recruitment Team';
+                          const roleTitle = jobMeta?.title || 'Open Position';
+                          setUserEditedMessage(false);
+                          setCustomMessage(generateDefaultMessage(studentName, roleTitle, cName, assmtType, assmtLink, assmtGuidelines));
+                        }}
+                        className="text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        Reset to template
+                      </button>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={customMessage}
+                      onChange={e => {
+                        setUserEditedMessage(true);
+                        setCustomMessage(e.target.value);
+                      }}
+                      className="w-full p-2.5 bg-stone-50 border border-stone-300 rounded-lg text-xs focus:border-emerald-800 focus:bg-white outline-none leading-relaxed font-mono text-[11px]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Actions Footer */}
+              <div className="pt-3 border-t border-stone-200 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleConfirmShortlist(true)}
+                  disabled={submittingAssmt}
+                  className="w-full sm:w-auto px-3 py-2 text-stone-600 hover:text-stone-900 text-xs font-semibold hover:bg-stone-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  Quick Shortlist Only (Skip Link)
+                </button>
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setShowShortlistModal(false)}
+                    className="flex-1 sm:flex-none px-3.5 py-2 border border-stone-200 text-stone-700 hover:bg-stone-50 rounded-lg text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingAssmt || !assmtLink.trim()}
+                    className="flex-1 sm:flex-none px-4 py-2 bg-emerald-800 text-white rounded-lg text-xs font-semibold hover:bg-emerald-900 transition-colors disabled:opacity-50 shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{submittingAssmt ? 'Saving...' : 'Confirm Shortlist & Dispatch'}</span>
+                  </button>
+                </div>
+              </div>
             </form>
           </div>
         </div>
