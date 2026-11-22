@@ -19,6 +19,7 @@ interface UnifiedApplication {
   type: 'job' | 'opensource' | 'alumni_opp';
   status: string;
   originalData: any;
+  skill_gap_analysis?: any;
 }
 
 export default function JobOffersPage() {
@@ -77,7 +78,8 @@ export default function JobOffersPage() {
           companyName: app.job_postings?.companies?.name || 'Unknown Company',
           type: 'job',
           status: app.status,
-          originalData: app
+          originalData: app,
+          skill_gap_analysis: app.skill_gap_analysis || null
         }));
 
         const os: UnifiedApplication[] = (osApps || []).map((osApp: any) => ({
@@ -358,6 +360,80 @@ export default function JobOffersPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Shortlist Notice Banner */}
+              {app.type === 'job' && app.status === 'shortlisted' && (
+                <div className="p-3 bg-gradient-to-r from-emerald-50 via-amber-50/40 to-emerald-50 border border-emerald-300 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xl">🎉</span>
+                    <div>
+                      <h4 className="font-bold text-emerald-950">Shortlisted by {app.companyName}!</h4>
+                      <p className="text-[11px] text-emerald-800">
+                        Your verified skills and match score met the quota. Recruiter will coordinate interviews/evaluations through messages.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleOpenChat(app)}
+                    className="shrink-0 px-3 py-1.5 bg-emerald-800 text-white rounded-md text-xs font-semibold hover:bg-emerald-900 shadow-2xs cursor-pointer"
+                  >
+                    View Recruiter Messages &rarr;
+                  </button>
+                </div>
+              )}
+
+              {/* Rejection / What to Improve Gap Feedback Banner */}
+              {app.type === 'job' && app.status === 'rejected' && (
+                <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 text-stone-800 font-bold">
+                      <Sparkles className="w-4 h-4 text-amber-600" />
+                      <span>AI Feedback: What to Improve</span>
+                    </div>
+                    <button
+                      onClick={() => handleOpenChat(app)}
+                      className="text-emerald-800 hover:text-emerald-950 font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      <Mail className="w-3 h-3 text-emerald-800" />
+                      Read Detailed Recruiter Feedback &rarr;
+                    </button>
+                  </div>
+                  
+                  {app.skill_gap_analysis && (
+                    <div className="space-y-2 pt-1 border-t border-stone-200/70 text-[11px]">
+                      {app.skill_gap_analysis.missing_skills?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-red-700">Missing Competencies:</span>
+                          {app.skill_gap_analysis.missing_skills.map((s: any, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 bg-red-50 text-red-800 border border-red-200 rounded text-[10px] font-bold"
+                            >
+                              {s.skill_name} (L{s.required_level} required)
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {app.skill_gap_analysis.level_gaps?.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-amber-800">Level Progression Needed:</span>
+                          {app.skill_gap_analysis.level_gaps.map((s: any, idx: number) => (
+                            <span
+                              key={idx}
+                              className="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[10px] font-bold"
+                            >
+                              {s.skill_name}: L{s.current_level} &rarr; Target L{s.required_level}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-[10px] text-stone-500 italic">
+                        💡 Tip: Earn higher level verification badges in these competencies to automatically qualify for upcoming vacancies.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Assessment Section (for job types) */}
               {app.type === 'job' && assessments[app.id] && (

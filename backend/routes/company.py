@@ -656,6 +656,126 @@ async def get_job_applicants(auth_id: str, job_id: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def _compute_skill_gap(student_skills: list, required_skills: list) -> dict:
+    """
+    Computes precise competency deficits and level gaps between student's verified skills
+    and job requirements, providing an actionable roadmap for improvement.
+    """
+    if not required_skills:
+        return {"missing_skills": [], "level_gaps": [], "qualified_skills": [], "total_required": 0}
+
+    student_skill_map = {
+        s.get("skill_name", "").strip().lower(): s.get("verification_level", 1)
+        for s in student_skills if s.get("skill_name")
+    }
+
+    missing_skills = []
+    level_gaps = []
+    qualified_skills = []
+
+    for req in required_skills:
+        if req.get("_meta"):
+            continue
+        skill_name = req.get("skill_name", "").strip()
+        if not skill_name:
+            continue
+        req_level = req.get("level", 1)
+        name_lower = skill_name.lower()
+
+        if name_lower not in student_skill_map:
+            missing_skills.append({
+                "skill_name": skill_name,
+                "required_level": req_level,
+                "current_level": 0
+            })
+        else:
+            cur_level = student_skill_map[name_lower]
+            if cur_level < req_level:
+                level_gaps.append({
+                    "skill_name": skill_name,
+                    "required_level": req_level,
+                    "current_level": cur_level
+                })
+            else:
+                qualified_skills.append({
+                    "skill_name": skill_name,
+                    "level": cur_level
+                })
+
+    return {
+        "missing_skills": missing_skills,
+        "level_gaps": level_gaps,
+        "qualified_skills": qualified_skills,
+        "total_required": len(missing_skills) + len(level_gaps) + len(qualified_skills)
+    }
+
+def _send_candidate_decision_notifications(company: dict, job_meta: dict, app: dict, status: str, student_skills: list):
+    """
+    Delivers real-time official recruitment communications to student's notification thread:
+    - Shortlisted: Celebratory confirmation with match score & interview briefing.
+    - Rejected: Constructive SkillGraph Competency Gap Analysis with actionable steps to improve.
+    """
+    try:
+        app_id = str(app["id"])
+        job_title = job_meta.get("title", "Position")
+        company_name = company.get("name", "Employer")
+        company_id = company["id"]
+        req_skills = job_meta.get("required_skills", [])
+
+        # Avoid duplicate decision messages in the same thread
+        filter_keyword = "Shortlisted" if status == "shortlisted" else ("Improvement Feedback" if status == "rejected" else status.capitalize())
+        existing = supabase.table("company_messages").select("id").eq("application_id", app_id).ilike("message", f"%{filter_keyword}%").execute()
+        if existing.data and len(existing.data) > 0:
+            return
+
+        if status == "shortlisted":
+            score = app.get("match_score", 0)
+            msg = (
+                f"🎉 **Congratulations! You have been Shortlisted!**\n\n"
+                f"Your application for **{job_title}** at **{company_name}** has passed our AI ATS screening with a verified competency match score of **{score}%**!\n\n"
+                f"You have been ranked among the top candidates. Our hiring team is reviewing your profile and will schedule your interview / technical assessment shortly."
+            )
+        elif status == "rejected":
+            gap = _compute_skill_gap(student_skills, req_skills)
+            lines = [
+                f"📋 **Application Update: What to Improve for {job_title}**\n",
+                f"Thank you for applying for **{job_title}** at **{company_name}**. While your application was not selected for this intake's shortlist quota, our AI ATS evaluated your competencies against the role requirements:\n"
+            ]
+            if gap["missing_skills"]:
+                lines.append("**❌ Missing Required Competencies:**")
+                for s in gap["missing_skills"]:
+                    lines.append(f"- **{s['skill_name']}** (Level {s['required_level']} required) — *Not yet verified*")
+                lines.append("")
+            if gap["level_gaps"]:
+                lines.append("**📈 Competency Level Progression Needed:**")
+                for s in gap["level_gaps"]:
+                    lines.append(f"- **{s['skill_name']}**: Verified at Level {s['current_level']} → Target Level {s['required_level']} (Production/Advanced)")
+                lines.append("")
+            lines.append("💡 **Recommended Next Steps to Qualify Next Time:**")
+            lines.append("1. Complete the SkillGraph Level 1/2 assessments for the missing competencies above.")
+            lines.append("2. Add open source project contributions or repository proofs to elevate your Hireability Index.")
+            lines.append("3. Re-apply to future openings — your verified competency upgrades will automatically boost your rank!")
+
+            msg = "\n".join(lines)
+        elif status == "hired":
+            msg = (
+                f"🏆 **Official Selection Notice: Hired!**\n\n"
+                f"Congratulations! **{company_name}** has formally selected your profile for **{job_title}**.\n\n"
+                f"Our onboarding coordinator will reach out with employment details and next steps."
+            )
+        else:
+            return
+
+        supabase.table("company_messages").insert({
+            "application_id": app_id,
+            "sender_type": "company",
+            "sender_id": company_id,
+            "sender_name": company_name,
+            "message": msg
+        }).execute()
+    except Exception as e:
+        print(f"[SendNotification] Error delivering applicant message: {e}")
+
 @router.post("/jobs/{auth_id}/{job_id}/auto-shortlist")
 async def auto_shortlist_job(auth_id: str, job_id: str):
     company = _assert_company(auth_id)
@@ -670,23 +790,39 @@ async def auto_shortlist_job(auth_id: str, job_id: str):
         if not apps.data:
             return {"message": "No applicants to shortlist", "shortlisted_count": 0}
 
+        # Bulk fetch skills for all applicants to deliver personalized feedback
+        applicant_student_ids = list(set([str(a["student_id"]) for a in apps.data if a.get("student_id")]))
+        student_skills_res = supabase.table("student_skills").select("*").in_("student_id", applicant_student_ids).execute()
+        student_skills_by_id = {}
+        for sk in (student_skills_res.data or []):
+            sid = str(sk["student_id"])
+            if sid not in student_skills_by_id:
+                student_skills_by_id[sid] = []
+            student_skills_by_id[sid].append(sk)
+
         shortlisted_count = 0
+        rejected_count = 0
         for i, a in enumerate(apps.data):
+            sid = str(a.get("student_id"))
+            curr_skills = student_skills_by_id.get(sid, [])
             if i < max_shortlist:
                 if a.get("status") in ["applied", "shortlisted"]:
                     supabase.table("job_applications").update({"status": "shortlisted"}).eq("id", a["id"]).execute()
                     shortlisted_count += 1
+                    _send_candidate_decision_notifications(company, job_meta, a, "shortlisted", curr_skills)
+            else:
+                if a.get("status") in ["applied", "rejected"]:
+                    supabase.table("job_applications").update({"status": "rejected"}).eq("id", a["id"]).execute()
+                    rejected_count += 1
+                    _send_candidate_decision_notifications(company, job_meta, a, "rejected", curr_skills)
 
         return {
-            "message": f"AI ATS Screening shortlisted top {min(len(apps.data), max_shortlist)} applicants based on score.",
+            "message": f"AI ATS Screening completed: Shortlisted top {shortlisted_count} candidate(s) and delivered tailored improvement feedback to {rejected_count} candidate(s).",
             "vacancies": job_meta.get("vacancies", 1),
             "max_shortlist_count": max_shortlist,
-            "shortlisted_count": shortlisted_count
+            "shortlisted_count": shortlisted_count,
+            "rejected_count": rejected_count
         }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:
@@ -700,24 +836,26 @@ async def update_application_status(auth_id: str, app_id: str, status: str):
             raise HTTPException(status_code=400, detail="Invalid status")
             
         # Verify application belongs to a job posted by this company
-        app = supabase.table("job_applications").select("job_id").eq("id", app_id).execute()
+        app = supabase.table("job_applications").select("*").eq("id", app_id).execute()
         if not app.data:
             raise HTTPException(status_code=404, detail="Application not found")
             
-        job = supabase.table("job_postings").select("id").eq("id", app.data[0]["job_id"]).eq("company_id", company["id"]).execute()
-        if not job.data:
+        target_app = app.data[0]
+        job_res = supabase.table("job_postings").select("*").eq("id", target_app["job_id"]).eq("company_id", company["id"]).execute()
+        if not job_res.data:
             raise HTTPException(status_code=403, detail="Unauthorized")
 
+        job_meta = _extract_job_meta(job_res.data[0])
         result = supabase.table("job_applications").update({"status": status}).eq("id", app_id).execute()
         
-        status_msg = f"Your application status has been updated to: **{status.capitalize()}**"
-        supabase.table("company_messages").insert({
-            "application_id": app_id,
-            "sender_type": "company",
-            "sender_id": company["id"],
-            "sender_name": company["name"],
-            "message": status_msg
-        }).execute()
+        # Fetch candidate skills and deliver tailored notification
+        sid = str(target_app.get("student_id"))
+        st_skills = []
+        if sid:
+            sk_res = supabase.table("student_skills").select("*").eq("student_id", sid).execute()
+            st_skills = sk_res.data or []
+
+        _send_candidate_decision_notifications(company, job_meta, target_app, status, st_skills)
         
         return result.data[0]
     except HTTPException:
@@ -938,11 +1076,18 @@ async def get_student_applications(student_id: str):
             comp_res = supabase.table("companies").select("id, name").in_("id", company_ids).execute()
             companies_map = {c["id"]: c["name"] for c in comp_res.data}
             
+        # Fetch student's verified skills for gap calculation
+        st_skills_res = supabase.table("student_skills").select("*").eq("student_id", student_id).execute()
+        student_skills = st_skills_res.data or []
+
         enriched_apps = []
         for app in apps.data:
             job = jobs_map.get(app["job_id"])
             if job:
                 comp_name = companies_map.get(job.get("company_id"))
+                clean_reqs = job.get("required_skills", [])
+                gap_analysis = _compute_skill_gap(student_skills, clean_reqs)
+
                 app["job_postings"] = {
                     "title": job["title"],
                     "vacancies": job.get("vacancies", 1),
@@ -950,8 +1095,10 @@ async def get_student_applications(student_id: str):
                     "is_deadline_passed": job.get("is_deadline_passed", False),
                     "companies": {"name": comp_name} if comp_name else None
                 }
+                app["skill_gap_analysis"] = gap_analysis
             else:
                 app["job_postings"] = None
+                app["skill_gap_analysis"] = None
             enriched_apps.append(app)
             
         return {"applications": enriched_apps}

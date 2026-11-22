@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useRef } from 'react';
+import Link from 'next/link';
 import { getAllJobs, getEligibleJobs, applyToJob, getAppliedJobs } from '@/lib/companyApi';
 import { getOpportunitiesForStudent, expressInterest, getAlumniMessages, sendAlumniMessage, deleteAlumniMessage } from '@/lib/alumniApi';
 import { Briefcase, Building2, CheckCircle2, Zap, X, GraduationCap, Users, ExternalLink, MessageSquare, Send, Link as LinkIcon, Image as ImageIcon, Trash2, Sparkles } from 'lucide-react';
@@ -23,6 +24,7 @@ export default function StudentJobsPage() {
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [appliedJobs, setAppliedJobs] = useState<Set<string>>(new Set());
+  const [appliedDetailsMap, setAppliedDetailsMap] = useState<Record<string, any>>({});
   const [appliedOpps, setAppliedOpps] = useState<Set<string>>(new Set());
   const [oppApplyingId, setOppApplyingId] = useState<string | null>(null);
 
@@ -75,10 +77,13 @@ export default function StudentJobsPage() {
         setAppliedOpps(interestedSet);
 
         const appliedSet = new Set<string>();
+        const appMap: Record<string, any> = {};
         (applied || []).forEach((a: any) => {
           appliedSet.add(a.job_id);
+          appMap[a.job_id] = a;
         });
         setAppliedJobs(appliedSet);
+        setAppliedDetailsMap(appMap);
       } catch (e) {
         console.error(e);
       } finally {
@@ -194,9 +199,29 @@ export default function StudentJobsPage() {
 
           <div className="shrink-0 self-end sm:self-auto">
             {isApplied ? (
-              <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Applied
-              </span>
+              <div className="flex flex-col items-end gap-1.5">
+                {appliedDetailsMap[job.id]?.status === 'shortlisted' ? (
+                  <Link
+                    href="/dashboard/job-offers"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-50 to-emerald-50 text-emerald-950 text-xs font-bold rounded-lg border border-emerald-300 shadow-2xs hover:border-emerald-500"
+                  >
+                    <span>⭐ Shortlisted</span>
+                    <span className="text-[10px] text-emerald-700 font-semibold">&rarr;</span>
+                  </Link>
+                ) : appliedDetailsMap[job.id]?.status === 'rejected' ? (
+                  <Link
+                    href="/dashboard/job-offers"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-stone-100 text-stone-700 text-xs font-semibold rounded-lg border border-stone-300 hover:bg-stone-200"
+                  >
+                    <span>Not Shortlisted</span>
+                    <span className="text-[10px] text-amber-800 font-bold">💡 What to Improve &rarr;</span>
+                  </Link>
+                ) : (
+                  <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-lg border border-emerald-200">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Applied
+                  </span>
+                )}
+              </div>
             ) : isDeadlinePassed ? (
               <button
                 disabled
